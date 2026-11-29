@@ -4953,7 +4953,7 @@ function storyTab(r) {
         + (r.chars.map(c => `<div class="insight"><div class="row" style="padding:0"><b>${esc(c.n)}</b><span><span class="pill">${esc(c.role)}</span> <button type="button" class="danger" onclick="resRm('chars','${c.id}')">✕</button></span></div>${c.d ? `<div style="margin-top:4px">${esc(c.d)}</div>` : ""}</div>`).join("") || '<div class="muted">No characters yet.</div>');
 }
 /* ===== Navigation v79: 7 grouped tabs with sub-tabs, laptop sidebar + keyboard shortcuts, phone bottom bar ===== */
-const LAB_LOCKED = false; // The Virtual Lab is OPEN (v91: Chemistry + Physics + Biology sections). To lock it: set true here AND in chemlab.html.
+const LAB_LOCKED = true; // The Virtual Lab is LOCKED — "COMING SOON". To open it again: set false here (chemlab.html's own flag is already false).
 const HUBS = [
     { id: "home", ic: "🏠", l: "Home", k: "1", pages: [["dashboard", "Dashboard"], ["today", "Today"], ["calendar", "Calendar & Trends"]] },
     { id: "study", ic: "📖", l: "Study", k: "2", pages: [["study", "Study Log"], ["syllabus", "Syllabus"], ["exams", "Exams"], ["homework", "Homework"], ["practice", "Practice"], ["paper", "Past Papers"]] },
@@ -4966,6 +4966,21 @@ const HUBS = [
 ];
 const NAVF = HUBS.flatMap(h => h.pages.map(([id, l]) => ({ id, ic: h.ic, l, g: h.l, h: h.id, lock: !!h.lock })));
 const hubOf = id => HUBS.find(h => h.pages.some(p => p[0] === id));
+/* ---- locked / COMING SOON sections (UI wiring only — the pages and their data stay intact) ---- */
+const SOON_HUBS = { quest: 1, lab: 1 };      /* hub ids rendered as 🔒 COMING SOON */
+const SOON_PAGES = { lq: 1, vlab: 1 };       /* their page ids — blocked from menu clicks, deep links and restore-on-boot */
+const hubLocked = h => !!(h && (h.lock || SOON_HUBS[h.id]));
+const pageLocked = id => !!SOON_PAGES[id];
+function soonToast(label) {
+    let t = document.getElementById("soonToast");
+    if (!t) { t = document.createElement("div"); t.id = "soonToast"; t.setAttribute("role", "status"); document.body.appendChild(t); }
+    t.textContent = "\u{1F512} " + label + " \u2014 COMING SOON";
+    t.classList.add("show");
+    clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 1800);
+}
+function soonHub(hid) { const h = HUBS.find(x => x.id === hid); soonToast(h ? h.l : hid); }
+function soonPage(pid) { const n = NAVF.find(x => x.id === pid); soonToast(n ? n.l : pid); }
+function deeplinkGuard(id) { return pageLocked(id) ? "dashboard" : id; }
 let curPage = "dashboard", popping = 0;
 const lsGet = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
 const recentPages = () => lsGet("aalimRecent", []);
@@ -4974,7 +4989,9 @@ function subStep(d) { const h = hubOf(curPage); if (!h || h.pages.length < 2) re
 function sideToggle() { document.body.classList.toggle("sideMini"); try { localStorage.setItem("aalimSideMini", document.body.classList.contains("sideMini") ? "1" : "0"); } catch (e) { } }
 function menuRender() {
     const q = ($("mq").value || "").trim().toLowerCase();
-    const btn = x => `<button type="button" class="${x.id === curPage ? "on" : ""}" onclick="menuGo('${x.id}')"><span>${x.lock ? "🔒" : x.ic}</span>${esc(x.l)}</button>`;
+    const btn = x => (x.lock || pageLocked(x.id))
+        ? `<button type="button" class="locked" aria-disabled="true" title="${esc(x.l)} — COMING SOON" data-l="${esc(x.l)}" onclick="soonToast(this.dataset.l)"><span>🔒</span>${esc(x.l)}<em class="soonTag">COMING SOON</em></button>`
+        : `<button type="button" class="${x.id === curPage ? "on" : ""}" onclick="menuGo('${x.id}')"><span>${x.ic}</span>${esc(x.l)}</button>`;
     let h = "";
     if (q) {
         const m = NAVF.filter(x => (x.l + " " + x.g).toLowerCase().includes(q));
@@ -4983,13 +5000,13 @@ function menuRender() {
     else {
         const r = recentPages().map(id => NAVF.find(x => x.id === id)).filter(Boolean).slice(0, 4);
         if (r.length) h += `<div class="mt">Recent</div><div class="mg">${r.map(btn).join("")}</div>`;
-        h += HUBS.map(hb => `<div class="mt">${hb.ic} ${hb.l}${hb.lock ? " (locked)" : ""}</div><div class="mg">${hb.pages.map(([id, l]) => btn({ id, l, ic: hb.ic, lock: !!hb.lock })).join("")}</div>`).join("");
+        h += HUBS.map(hb => `<div class="mt">${hb.ic} ${hb.l}${hubLocked(hb) ? " — 🔒 COMING SOON" : ""}</div><div class="mg">${hb.pages.map(([id, l]) => btn({ id, l, ic: hb.ic, lock: !!hb.lock })).join("")}</div>`).join("");
     }
     $("mlist").innerHTML = h;
 }
 function menuOpen() { $("menu").style.display = "block"; $("mq").value = ""; menuRender(); document.body.classList.add("menuOpen"); setTimeout(() => $("mq").focus(), 50); }
 function menuClose() { $("menu").style.display = "none"; document.body.classList.remove("menuOpen"); }
-function menuGo(id) { menuClose(); showPage(id); }
+function menuGo(id) { if (pageLocked(id)) { soonPage(id); return; } menuClose(); showPage(id); }
 function navSync(id) {
     curPage = id;
     const it = NAVF.find(x => x.id === id), h = hubOf(id);
@@ -4999,7 +5016,7 @@ function navSync(id) {
         document.querySelectorAll("#side button[data-h],#btm button[data-h]").forEach(b => b.classList.toggle("on", b.dataset.h === h.id));
         $("subtabs").innerHTML = h.pages.length > 1 ? h.pages.map(([pid, l]) => `<button type="button" class="${pid === id ? "on" : ""}" onclick="showPage('${pid}')">${esc(l)}</button>`).join("") : "";
         const sub = $("subtabs"), act = sub.querySelector(".on"); if (act) sub.scrollLeft = act.offsetLeft - sub.clientWidth / 2 + act.clientWidth / 2;
-        $("curPg").textContent = (h.lock ? "🔒" : h.ic) + " " + (h.pages.length > 1 ? h.l + " › " + it.l : it.l);
+        $("curPg").textContent = (hubLocked(h) ? "🔒" : h.ic) + " " + (h.pages.length > 1 ? h.l + " › " + it.l : it.l);
         $("btmMore").classList.toggle("on", !["home", "study", "revise", "create"].includes(h.id));
     }
     document.title = (it ? it.l + " · " : "") + "Class 10 Command Centre";
@@ -5022,14 +5039,22 @@ header .header{max-width:none;display:flex;flex-wrap:wrap;align-items:center;gap
 .brand>span .action[onclick*="settings"]{display:none}#srchBtn{background:var(--card);color:var(--text);border:1px solid var(--border);font-weight:600}#srchBtn .kb{margin-left:8px}@media(max-width:1200px){#srchBtn .st,#srchBtn .kb{display:none}}#themeBtn{background:var(--card);color:var(--text);border:1px solid var(--border)}.pbar{margin:0;background:color-mix(in srgb,var(--accent) 12%,transparent)}.pbar b,.pbar .t{color:var(--text)}
 main{width:auto;max-width:1600px;margin:16px 24px 36px}footer{width:auto;margin-left:24px;margin-right:24px}
 .card{padding:15px 17px;border-radius:14px;margin-bottom:12px}.grid,.grid2{gap:12px}.card h2{font-size:18px}}
-@media(min-width:761px) and (max-width:1023px){body:not(.sideWide){--sw:64px}body:not(.sideWide) #side span,body:not(.sideWide) #side .kb,body:not(.sideWide) .sbrand div{display:none}body:not(.sideWide) #side button{justify-content:center;padding:10px 0}body:not(.sideWide) .sbrand{justify-content:center}}`;
+@media(min-width:761px) and (max-width:1023px){body:not(.sideWide){--sw:64px}body:not(.sideWide) #side span,body:not(.sideWide) #side .kb,body:not(.sideWide) .sbrand div{display:none}body:not(.sideWide) #side button{justify-content:center;padding:10px 0}body:not(.sideWide) .sbrand{justify-content:center}}
+#side button.locked,.mg button.locked{opacity:.62;cursor:not-allowed}
+#side button.locked:hover{background:none}
+.soonTag{display:block;font-style:normal;font-size:9px;font-weight:800;letter-spacing:.09em;color:#ffc94d;border:1px solid #ffc94d66;border-radius:6px;padding:1px 5px;margin-top:4px;width:max-content}
+.mg button .soonTag{display:inline-block;margin-left:7px;vertical-align:middle}
+#soonToast{position:fixed;left:50%;bottom:30px;transform:translateX(-50%) translateY(16px);background:var(--card,#1b2236);color:var(--text,#fff);border:1px solid var(--border,#39415a);padding:11px 20px;border-radius:13px;font-weight:800;box-shadow:0 10px 30px rgba(0,0,0,.4);opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:4000}
+#soonToast.show{opacity:1;transform:translateX(-50%) translateY(0)}`;
     document.head.appendChild(st);
     try { if (localStorage.getItem("aalimSideMini") === "1") document.body.classList.add("sideMini"); } catch (e) { }
     if (innerWidth >= 1024) document.body.classList.add("sideWide");
     /* sidebar */
     const sd = document.createElement("aside");
     sd.id = "side";
-    sd.innerHTML = `<div class="sbrand"><b>⚡</b><div>Command Centre<small>Class 10 · ${APP_VERSION}</small></div></div>` + HUBS.map(h => `<button type="button" data-h="${h.id}" title="${h.l} (${h.k})" onclick="openHub('${h.id}')"><i>${h.lock ? "🔒" : h.ic}</i><span>${h.l}</span><span class="kb">${h.k}</span></button>`).join("") + `<div class="sfoot"><button type="button" onclick="menuOpen()" title="Search pages (/)"><i>🔍</i><span>Search</span><span class="kb">/</span></button><button type="button" onclick="sideToggle()" title="Collapse sidebar (B)"><i>◧</i><span>Collapse</span><span class="kb">B</span></button></div>`;
+    sd.innerHTML = `<div class="sbrand"><b>⚡</b><div>Command Centre<small>Class 10 · ${APP_VERSION}</small></div></div>` + HUBS.map(h => hubLocked(h)
+            ? `<button type="button" class="locked" data-h="${h.id}" title="${h.l} — COMING SOON" aria-disabled="true" onclick="soonHub('${h.id}')"><i>🔒</i><span>${h.l}<em class="soonTag">COMING SOON</em></span><span class="kb">${h.k}</span></button>`
+            : `<button type="button" data-h="${h.id}" title="${h.l} (${h.k})" onclick="openHub('${h.id}')"><i>${h.ic}</i><span>${h.l}</span><span class="kb">${h.k}</span></button>`).join("") + `<div class="sfoot"><button type="button" onclick="menuOpen()" title="Search pages (/)"><i>🔍</i><span>Search</span><span class="kb">/</span></button><button type="button" onclick="sideToggle()" title="Collapse sidebar (B)"><i>◧</i><span>Collapse</span><span class="kb">B</span></button></div>`;
     document.body.prepend(sd);
     /* header: current page title, sub-tabs, search */
     document.querySelector("header h1").insertAdjacentHTML("afterend", '<div id="curPg"></div>');
@@ -5056,7 +5081,7 @@ main{width:auto;max-width:1600px;margin:16px 24px 36px}footer{width:auto;margin-
         }
         catch (e) { }
     };
-    window.addEventListener("popstate", () => { const id = location.hash.replace(/^#!?/, ""), el = id && $(id); if (el && el.classList.contains("page")) { popping = 1; showPage(id); popping = 0; } });
+    window.addEventListener("popstate", () => { const id = deeplinkGuard(location.hash.replace(/^#!?/, "")), el = id && $(id); if (el && el.classList.contains("page")) { popping = 1; showPage(id); popping = 0; } });
     document.addEventListener("keydown", e => {
         const t = e.target, typing = t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable), rd = $("rdr") && $("rdr").style.display !== "none";
         if (e.key === "Escape" && $("menu").style.display === "block") return menuClose();
@@ -5065,16 +5090,36 @@ main{width:auto;max-width:1600px;margin:16px 24px 36px}footer{width:auto;margin-
         if (((e.key === "k" || e.key === "K") && (e.ctrlKey || e.metaKey)) || (e.key === "/" && !typing)) { e.preventDefault(); menuOpen(); return; }
         if (typing || e.ctrlKey || e.metaKey || e.altKey || $("menu").style.display === "block") return;
         const hub = HUBS.find(h => h.k === e.key);
-        if (hub) { e.preventDefault(); openHub(hub.id); }
+        if (hub) { e.preventDefault(); if (hubLocked(hub)) soonHub(hub.id); else openHub(hub.id); }
         else if (e.key === "]" || e.key === ".") { e.preventDefault(); subStep(1); }
         else if (e.key === "[" || e.key === ",") { e.preventDefault(); subStep(-1); }
         else if (e.key === "b" || e.key === "B") sideToggle();
         else if (e.key === "t" || e.key === "T") toggleTheme();
     });
-    const start = location.hash.replace(/^#!?/, "") || localStorage.getItem("aalimPage") || "dashboard";
+    const start = deeplinkGuard(location.hash.replace(/^#!?/, "") || localStorage.getItem("aalimPage") || "dashboard");
     if ($(start) && $(start).classList.contains("page")) showPage(start); else { showPage("dashboard"); }
 }
 setTimeout(navInit, 0);
+/* The frozen LifeQuest boot injects its own sidebar button with legacy markup;
+   re-assert the locked / COMING SOON presentation for locked hubs whenever such
+   a button appears or changes, so no entry point can slip through un-locked. */
+function enforceLockedHubs() {
+    try {
+        HUBS.forEach(h => {
+            if (!hubLocked(h)) return;
+            document.querySelectorAll('#side button[data-h="' + h.id + '"],#btm button[data-h="' + h.id + '"]').forEach(b => {
+                if (b.classList.contains("locked")) return;
+                b.classList.add("locked");
+                b.setAttribute("aria-disabled", "true");
+                b.title = h.l + " — COMING SOON";
+                b.setAttribute("onclick", "soonHub('" + h.id + "')");
+                if (b.closest("#side")) b.innerHTML = '<i>🔒</i><span>' + h.l + '<em class="soonTag">COMING SOON</em></span><span class="kb">' + h.k + '</span>';
+            });
+        });
+    } catch (e) { }
+}
+enforceLockedHubs();
+try { new MutationObserver(enforceLockedHubs).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["onclick", "class", "data-h"] }); } catch (e) { }
 /* ===== Version label ===== */
 const APP_VERSION = "v99"; // keep in step with CACHE in sw.js
 function paintVer() { ["appVer", "appVer2"].forEach(id => { const el = $(id); if (el)
@@ -6014,7 +6059,7 @@ window.__appBooted = true;
 const $=id=>document.getElementById(id),E=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 function init(){
   const sec=document.createElement("section");sec.id="vlab";sec.className="page";
-  if(typeof LAB_LOCKED!=="undefined"&&LAB_LOCKED){sec.innerHTML='<div class="card" style="text-align:center;padding:60px 20px"><div style="font-size:64px">🔒</div><h2 style="margin:10px 0 6px">The Virtual Lab is locked</h2><p class="muted" style="max-width:480px;margin:0 auto">This part of the app is switched off for now. Carry on with the other tabs.</p><p class="muted" style="font-size:12px;margin-top:18px">Owner: to open it again, set LAB_LOCKED to false in index.html and chemlab.html.</p></div>';document.querySelector("main").appendChild(sec);return}
+  if(typeof LAB_LOCKED!=="undefined"&&LAB_LOCKED){sec.innerHTML='<div class="card" style="text-align:center;padding:60px 20px"><div style="font-size:64px">🔒</div><h2 style="margin:10px 0 6px">🔒 Virtual Lab — COMING SOON</h2><p class="muted" style="max-width:480px;margin:0 auto">This part of the app is locked for now. Carry on with the other tabs.</p><p class="muted" style="font-size:12px;margin-top:18px">Owner: to open it again, set LAB_LOCKED to false in index.html.</p></div>';document.querySelector("main").appendChild(sec);return}
   sec.innerHTML='<div class="card" style="padding:0;overflow:hidden"><iframe id="vlabFrame" title="Virtual Chemistry Lab" style="width:100%;height:calc(100vh - 150px);min-height:640px;border:0;display:block"></iframe></div>';
   document.querySelector("main").appendChild(sec);
 }
