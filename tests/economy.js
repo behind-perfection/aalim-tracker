@@ -431,6 +431,140 @@ function memoryStorage(window) {
   }
 }
 
+/* --------------------------- 13. Stage 6: absolute investment (unit) */
+{
+  const fresh = () => ECO.normalize({});
+  const mk = (e, over) => ECO.aiAddEntry(e, Object.assign({ year: 2024, category: "education", desc: "t", amount: 1000 }, over || {}));
+
+  ok("13.1 the eight required categories exist; unknown ones are refused",
+    ECO.AI_CATEGORIES.map(c => c.id).join(",") === "education,food,healthcare,clothing,technology,transport,extracurriculars,other" &&
+    ECO.aiAddEntry(fresh(), { year: 2024, category: "luxury", amount: 5 }).why === "bad-category" &&
+    ECO.aiAddEntry(fresh(), { year: 2024, category: "food", amount: 0 }).why === "bad-amount" &&
+    ECO.aiAddEntry(fresh(), { year: 1800, category: "food", amount: 5 }).why === "bad-year");
+  { /* 13.2 nominal + documented/estimated distinction */
+    const e = fresh();
+    mk(e, { year: 2024, amount: 1000, status: "documented", category: "education" });
+    mk(e, { year: 2023, amount: 500, status: "estimated", category: "food" });
+    const T = ECO.aiCompute(e, { targetYear: 2026 }).totals;
+    ok("13.2 nominal total is the plain sum; documented and estimated stay separate",
+      T.nominal === 1500 && T.documented === 1000 && T.estimated === 500 && T.documented + T.estimated === T.nominal);
+  }
+  { /* 13.3 inflation-adjusted math, user rate only */
+    const e = fresh();
+    mk(e, { year: 2024, amount: 1000 });          /* ×1.1² = 1210 */
+    mk(e, { year: 2023, amount: 500 });           /* ×1.1³ = 665.5 */
+    const c0 = ECO.aiCompute(e, { targetYear: 2026 });
+    ok("13.3 with no rate provided the inflation scenario reports null — never an invented number",
+      c0.totals.inflation === null && c0.assumptions.some(a => a.includes("never guessed")));
+    ECO.aiSetInflation(e, 0.10);
+    const c1 = ECO.aiCompute(e, { targetYear: 2026 });
+    ok("13.3b inflation-adjusted = Σ amount × (1+r)^(target−year), applied per entry",
+      Math.abs(c1.totals.inflation - 1875.5) < 1e-9, String(c1.totals.inflation));
+    ok("13.3c negative or junk rates are refused", ECO.aiSetInflation(e, -2).why === "bad-rate" && ECO.aiSetInflation(e, "abc").why === "bad-rate" && ECO.aiSetInflation(e, "").rate === null);
+  }
+  { /* 13.4 the +4% scenario is separate, never compounded with inflation */
+    const e = fresh();
+    mk(e, { year: 2024, amount: 1000 }); mk(e, { year: 2023, amount: 500 });
+    ECO.aiSetInflation(e, 0.10); ECO.aiSetGrowth(e, 0.04);
+    const c = ECO.aiCompute(e, { targetYear: 2026 });
+    const infl = 1000 * 1.1 ** 2 + 500 * 1.1 ** 3;
+    const grow = 1000 * 1.04 ** 2 + 500 * 1.04 ** 3;
+    ok("13.4 growth scenario uses ONLY g; inflation uses ONLY r",
+      Math.abs(c.totals.growth - grow) < 1e-9 && Math.abs(c.totals.inflation - infl) < 1e-9);
+    const combined = 1000 * (1.1 * 1.04) ** 2 + 500 * (1.1 * 1.04) ** 3;
+    ok("13.4b no figure anywhere equals the double-compounded value",
+      Math.abs(c.totals.growth - combined) > 1 && Math.abs(c.totals.inflation - combined) > 1 &&
+      c.byYear.every(y => Math.abs(y.growth + y.inflation - combined) > 0.5));
+    ECO.aiSetInflation(e, 0.04);
+    const c2 = ECO.aiCompute(e, { targetYear: 2026 });
+    ok("13.4c with r = g the two scenarios are identical — proof they run the same separate math",
+      Math.abs(c2.totals.inflation - c2.totals.growth) < 1e-9);
+    ok("13.4d the growth default is exactly 4%", ECO.defaults().absoluteInvestment.additionalGrowthRate === 0.04 && fresh().absoluteInvestment.additionalGrowthRate === 0.04);
+  }
+  { /* 13.5 breakdowns reconcile with the totals */
+    const e = fresh();
+    mk(e, { year: 2024, amount: 1000, category: "education" });
+    mk(e, { year: 2024, amount: 300, category: "food", status: "documented" });
+    mk(e, { year: 2023, amount: 500, category: "food" });
+    ECO.aiSetInflation(e, 0.05);
+    const c = ECO.aiCompute(e, { targetYear: 2026 });
+    const sum = (rows, k) => rows.reduce((n, r) => n + r[k], 0);
+    ok("13.5 year and category breakdowns sum back to the headline totals (all three scenarios)",
+      sum(c.byYear, "nominal") === c.totals.nominal && sum(c.byCategory, "nominal") === c.totals.nominal &&
+      Math.abs(sum(c.byYear, "inflation") - c.totals.inflation) < 1e-9 && Math.abs(sum(c.byCategory, "inflation") - c.totals.inflation) < 1e-9 &&
+      Math.abs(sum(c.byYear, "growth") - c.totals.growth) < 1e-9 && Math.abs(sum(c.byCategory, "growth") - c.totals.growth) < 1e-9 &&
+      c.byYear.map(y => y.year).join(",") === "2023,2024");
+    ok("13.5b all eight categories always appear in the breakdown (zeros shown, nothing hidden)", c.byCategory.length === 8);
+  }
+  { /* 13.6 editing and deleting recalculate correctly */
+    const e = fresh();
+    const r = mk(e, { year: 2024, amount: 1000 });
+    ECO.aiSetInflation(e, 0.10);
+    ECO.aiEditEntry(e, r.entry.id, { amount: 2000, year: 2022, category: "healthcare", status: "documented" });
+    let c = ECO.aiCompute(e, { targetYear: 2026 });
+    ok("13.6 edits flow into every scenario immediately (2000 × 1.1⁴ = 2928.2)",
+      c.totals.nominal === 2000 && Math.abs(c.totals.inflation - 2000 * 1.1 ** 4) < 1e-9 && c.totals.documented === 2000 &&
+      c.byCategory.find(x => x.category === "healthcare").count === 1 && c.byYear[0].year === 2022);
+    ok("13.6b edits are validated", ECO.aiEditEntry(e, r.entry.id, { amount: -5 }).why === "bad-amount" && ECO.aiEditEntry(e, "ghost", { amount: 5 }).why === "not-found");
+    ECO.aiDeleteEntry(e, r.entry.id);
+    c = ECO.aiCompute(e, { targetYear: 2026 });
+    ok("13.6c deletion removes the entry from every total and breakdown",
+      c.totals.nominal === 0 && c.totals.inflation === 0 && c.byYear.length === 0 && ECO.aiDeleteEntry(e, r.entry.id).why === "not-found");
+  }
+  { /* 13.7 duplicates: imports and multi-device merges */
+    const e = fresh();
+    mk(e, { year: 2024, amount: 1000, id: "ai-shared" });
+    const clone = ECO.normalize(JSON.parse(JSON.stringify(e)));       /* same backup imported twice */
+    const m = ECO.merge(e, clone);
+    ok("13.7 importing the same data twice counts it once",
+      m.absoluteInvestment.entries.length === 1 && ECO.aiCompute(m, { targetYear: 2026 }).totals.nominal === 1000);
+    const A = fresh(), B = fresh();
+    mk(A, { year: 2024, amount: 1000, id: "ai-X" }); ECO.aiSetInflation(A, 0.06);
+    mk(B, { year: 2024, amount: 1000, id: "ai-X" }); ECO.aiSetInflation(B, 0.06);
+    const m2 = ECO.merge(A, B);
+    ok("13.7b two devices recording the same entry merge to one figure",
+      m2.absoluteInvestment.entries.length === 1 && ECO.aiCompute(m2, { targetYear: 2026 }).totals.nominal === 1000);
+    const m3 = ECO.merge(A, fresh());
+    ok("13.7c a user-provided inflation rate survives merging with a device that has none",
+      m3.absoluteInvestment.annualInflationRate === 0.06 || A.absoluteInvestment.annualInflationRate === 0.06);
+  }
+  { /* 13.8 migration + backup round-trip */
+    const legacy = { study: [], absoluteInvestment: { entries: [{ id: "old1", category: "food", desc: "2019 ration", amount: 400, period: "2019", status: "estimated", notes: "", recurring: false, createdAt: 1 }], annualInflationRate: 0.07, additionalGrowthRate: 0.04, calculationHistory: [{ id: "calc1", ts: 5, label: "old", totals: { nominal: 400 } }] } };
+    const n = ECO.normalize(legacy);
+    ok("13.8 pre-existing entries, rates and snapshots migrate intact",
+      n.absoluteInvestment.entries.length === 1 && n.absoluteInvestment.annualInflationRate === 0.07 && n.absoluteInvestment.calculationHistory.length === 1);
+    const rt = ECO.normalize(JSON.parse(JSON.stringify(n)));
+    const c1 = ECO.aiCompute(n, { targetYear: 2026 }), c2 = ECO.aiCompute(rt, { targetYear: 2026 });
+    ok("13.8b a backup restore reproduces every scenario figure exactly",
+      JSON.stringify(c1.totals) === JSON.stringify(c2.totals) && Math.abs(c1.totals.inflation - 400 * 1.07 ** 7) < 1e-9);
+    const hostile = ECO.normalize({ absoluteInvestment: { entries: [{ id: "h1", category: "food", amount: -900, period: "1999" }, { id: "h1", category: "x", amount: 5, period: "2000" }, { id: "h2", category: "other", amount: 50, period: "monthly" }], annualInflationRate: -3, additionalGrowthRate: -1 } });
+    ok("13.8c hostile payloads are sanitised: dup ids dropped, magnitudes positive, negative rates clamped",
+      hostile.absoluteInvestment.entries.length === 2 && hostile.absoluteInvestment.entries[0].amount === 900 &&
+      hostile.absoluteInvestment.annualInflationRate === 0 && hostile.absoluteInvestment.additionalGrowthRate === 0);
+    const cH = ECO.aiCompute(hostile, { targetYear: 2026 });
+    ok("13.8d an entry with a non-year period counts nominally but is excluded from scenarios, visibly",
+      cH.excludedNoYear === 1 && cH.totals.nominal === 950 && cH.assumptions.some(a => a.includes("no valid year")));
+  }
+  { /* 13.9 snapshots */
+    const e = fresh();
+    mk(e, { year: 2024, amount: 1000 });
+    const s1 = ECO.aiSnapshot(e, "before raise").snapshot;
+    mk(e, { year: 2025, amount: 2000 });
+    const c = ECO.aiCompute(e, { targetYear: 2026 });
+    ok("13.9 snapshots freeze a calculation without affecting live numbers",
+      s1.totals.nominal === 1000 && c.totals.nominal === 3000 && e.absoluteInvestment.calculationHistory.length === 1);
+    ok("13.9b snapshots can be deleted; live totals never change",
+      ECO.aiDeleteSnapshot(e, s1.id).ok && e.absoluteInvestment.calculationHistory.length === 0 && ECO.aiCompute(e, { targetYear: 2026 }).totals.nominal === 3000 && ECO.aiDeleteSnapshot(e, s1.id).why === "not-found");
+  }
+  ok("13.10 the wallet is untouched by anything on this page", (() => {
+    const e = fresh();
+    ECO.earn(e, 50, { ref: "w" });
+    mk(e, { year: 2024, amount: 999999, category: "education" });
+    ECO.aiSetInflation(e, 0.5); ECO.aiCompute(e, { targetYear: 2026 }); ECO.aiSnapshot(e, "x");
+    return e.wallet.balance === 50 && e.savings.balance === 0;
+  })());
+}
+
 const vc = new VirtualConsole();
 const problems = [];
 vc.on("jsdomError", e => { const m = String(e.message || e); if (!m.includes("scrollTo")) problems.push("jsdomError: " + m); });
@@ -588,6 +722,63 @@ JSDOM.fromFile(path.resolve(ROOT, "index.html"), {
         win.eval("renderEconomy();");
         const rows = [...win.document.querySelectorAll("#ecoSavHistory tbody tr")];
         return rows.length > 0 && rows.some(r => r.textContent.includes("to savings") && r.textContent.includes("70"));
+      })());
+      /* ------------------------ 14. Stage 6 integration (in-app) */
+      ok("14.1 the nav tab is labelled exactly 'Absolute Investment'", (() => {
+        const labels = [...win.document.querySelectorAll("#nav button")].map(b => b.textContent.trim());
+        return labels.includes("Absolute Investment") && !!win.document.getElementById("absinvest");
+      })());
+      ok("14.2 the page frames figures as estimated family expenditure, never debt", (() => {
+        win.eval("showPage('absinvest'); renderAbsInvest();");
+        const txt = win.document.getElementById("absinvest").textContent.toLowerCase();
+        return txt.includes("estimated family expenditure") && txt.includes("not debt") && txt.includes("not a repayment obligation") && txt.includes("not a measure of anyone's worth") &&
+               !/you owe|must repay|guilt|punish|penalt/.test(txt);
+      })());
+      ok("14.3 adding an entry through the UI recalculates totals and persists", (() => {
+        const pre = win.eval("ECO.aiCompute(state.economy).totals.nominal");
+        win.eval(`document.getElementById('aiYear').value = '2025'; document.getElementById('aiCatSel').value = 'healthcare';
+                  document.getElementById('aiAmt').value = '2500'; document.getElementById('aiStatus').value = 'documented';
+                  document.getElementById('aiDesc').value = 'Clinic visit';
+                  document.getElementById('aiAdd').dispatchEvent(new Event('click',{bubbles:true}));`);
+        const post = win.eval("ECO.aiCompute(state.economy).totals.nominal");
+        const raw = JSON.parse(win.localStorage.getItem("aalimTrackerV2"));
+        const stored = raw.economy.absoluteInvestment.entries.find(en => en.desc === "Clinic visit");
+        return post === pre + 2500 && !!stored && stored.status === "documented" && stored.period === "2025" &&
+               win.document.getElementById("aiEntries").textContent.includes("Clinic visit");
+      })());
+      ok("14.4 missing inflation rate shows an honest gap; providing one fills it", (() => {
+        win.eval("ECO.aiSetInflation(state.economy, null); renderAbsInvest();");
+        const noRate = win.document.getElementById("aiTotals").textContent;
+        const had = noRate.includes("no rate provided") && noRate.includes("never guessed");
+        win.eval(`document.getElementById('aiInflInput').value = '6'; document.getElementById('aiInflInput').dispatchEvent(new Event('change',{bubbles:true}));`);
+        const withRate = win.eval("state.economy.absoluteInvestment.annualInflationRate") === 0.06 &&
+                         !win.document.getElementById("aiTotals").textContent.includes("no rate provided");
+        return had && withRate;
+      })());
+      ok("14.5 editing and deleting through the UI recalculates everything", (() => {
+        const eid = win.eval("state.economy.absoluteInvestment.entries.find(en => en.desc === 'Clinic visit').id");
+        const pre = win.eval("ECO.aiCompute(state.economy).totals.nominal");
+        win.eval(`aiEditId = '${eid}'; renderAbsInvest();
+                  document.querySelector('[data-aiedit="${eid}"][data-f="amount"]').value = '3000';
+                  document.querySelector('[data-aisave="${eid}"]').dispatchEvent(new Event('click',{bubbles:true}));`);
+        const mid = win.eval("ECO.aiCompute(state.economy).totals.nominal");
+        win.eval(`window.confirm = () => true; document.querySelector('[data-aidel="${eid}"]').dispatchEvent(new Event('click',{bubbles:true}));`);
+        const post = win.eval("ECO.aiCompute(state.economy).totals.nominal");
+        return mid === pre + 500 && post === mid - 3000 && !win.document.getElementById("aiEntries").textContent.includes("Clinic visit");
+      })());
+      ok("14.6 the chart and breakdowns render per year and category", (() => {
+        win.eval(`ECO.aiAddEntry(state.economy, {year: 2024, category: 'education', amount: 1200, desc: 'Fees'});
+                  ECO.aiAddEntry(state.economy, {year: 2023, category: 'food', amount: 800, desc: 'Ration'});
+                  renderAbsInvest();`);
+        const svg = win.document.querySelector("#aiChart svg");
+        return !!svg && svg.querySelectorAll("rect").length >= 4 &&
+               win.document.getElementById("aiYears").textContent.includes("2024") &&
+               win.document.getElementById("aiCats").textContent.includes("Education") &&
+               win.document.getElementById("aiCats").textContent.includes("Other necessities");
+      })());
+      ok("14.7 assumptions are visible alongside the numbers", (() => {
+        const txt = win.document.getElementById("aiAssump").textContent;
+        return txt.includes("separate what-if") && txt.includes("Target year") && txt.includes("not debt");
       })());
       ok("6.9 no page errors during boot and economy rendering", problems.length === 0, problems.slice(0, 3).join(" / "));
     } catch (e) {

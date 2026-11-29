@@ -443,6 +443,16 @@ body.fs-open{overflow:hidden}
 <div class="card"><h2>🧾 Reward history</h2><p class="muted">Activity, date, amount, reward type and the source record for every coin earned. Corrections appear as separate audited adjustments — history is never rewritten.</p><div id="ecoHistory"></div></div>
 </section>
 
+<section id="absinvest" class="page">
+<div class="card"><h2>Absolute Investment</h2><p class="muted" style="text-transform:none;font-size:13px">This page records <b>estimated family expenditure</b> over the years — what was spent on the essentials of life and growth. It is <b>not debt</b>, <b>not a repayment obligation</b>, and <b>not a measure of anyone's worth</b>. Nothing here can deduct coins, fine, or expire. Figures are kept in the units you record them; no currency is implied.</p><div id="aiTotals"></div></div>
+<div class="card"><h2>📐 Rates &amp; assumptions</h2><div id="aiRates"></div><div id="aiAssump" style="margin-top:10px"></div></div>
+<div class="card"><h2>➕ Add an entry</h2><div id="aiForm"></div></div>
+<div class="card"><h2>📒 Entries</h2><div id="aiEntries"></div></div>
+<div class="grid2"><div class="card"><h2>📅 Year-by-year</h2><div id="aiYears"></div></div><div class="card"><h2>🗂️ By category</h2><div id="aiCats"></div></div></div>
+<div class="card"><h2>📊 Chart</h2><p class="muted">Nominal, inflation-adjusted and hypothetical-growth totals per year — three separate scenarios, never summed together.</p><div id="aiChart"></div></div>
+<div class="card"><h2>💾 Calculation snapshots</h2><div id="aiSnaps"></div></div>
+</section>
+
 <section id="settings" class="page">
 <div class="card"><h2>🔄 App updates</h2><p class="muted">Updates install themselves in the background: when a new version is ready you get an "Update now" banner, and it auto-applies while the app is closed or in the background. This button forces a check right now.</p><div class="row" style="justify-content:flex-start"><button type="button" class="action" onclick="checkAppUpdate()">Check for updates</button> <span id="updStatus" class="muted" role="status"></span></div></div>
 <div class="card"><h2>⚙ Exam Dates & Settings</h2><p class="muted">Countdowns tick every second and show days, hours, minutes and seconds. Enter the actual date/time once your school/CBSE schedule is known.</p>
@@ -699,7 +709,7 @@ function fxHobby(t) {
 }
 function fxStaggerInit() { document.querySelectorAll(".page").forEach(p => { p.querySelectorAll(".card").forEach((c, i) => { c.style.animationDelay = Math.min(i * 45, 360) + "ms"; }); }); }
 function initNav() {
-    const items = [["dashboard", "Dashboard"], ["today", "Today"], ["homework", "Homework"], ["syllabus", "Syllabus"], ["study", "Study Log"], ["calendar", "Calendar & Trends"], ["exams", "Exam Syllabus"], ["practice", "Practice"], ["feynman", "Feynman Lab"], ["vlab", "🧪 Virtual Lab"], ["flash", "Flashcards"], ["mistakes", "Mistakes"], ["workout", "Workout"], ["lift", "Strength Lab"], ["deen", "Deen Corner"], ["library", "Library"], ["movies", "🎬 Movies"], ["research", "🛠️ Projects"], ["biz", "Business"], ["report", "Weekly Report"], ["tasks", "Goals"], ["extra", "Extra-Curriculars"], ["hof", "Hall of Fame"], ["analytics", "Analytics"], ["economy", "💰 Economy"], ["settings", "Settings"]];
+    const items = [["dashboard", "Dashboard"], ["today", "Today"], ["homework", "Homework"], ["syllabus", "Syllabus"], ["study", "Study Log"], ["calendar", "Calendar & Trends"], ["exams", "Exam Syllabus"], ["practice", "Practice"], ["feynman", "Feynman Lab"], ["vlab", "🧪 Virtual Lab"], ["flash", "Flashcards"], ["mistakes", "Mistakes"], ["workout", "Workout"], ["lift", "Strength Lab"], ["deen", "Deen Corner"], ["library", "Library"], ["movies", "🎬 Movies"], ["research", "🛠️ Projects"], ["biz", "Business"], ["report", "Weekly Report"], ["tasks", "Goals"], ["extra", "Extra-Curriculars"], ["hof", "Hall of Fame"], ["analytics", "Analytics"], ["economy", "💰 Economy"], ["absinvest", "Absolute Investment"], ["settings", "Settings"]];
     $("nav").innerHTML = items.map(([id, label]) => `<button type="button" data-page="${id}" onclick="showPage('${id}')">${label}</button>`).join("");
     document.querySelector('nav button').classList.add('active');
 }
@@ -5383,6 +5393,10 @@ const ECO_WHY = {
     "not-active": "Start the session before completing it.",
     "duplicate-activity": "An activity with that name already exists.",
     "goal-insufficient": "That goal doesn't have that many coins saved in it.",
+    "bad-category": "Choose one of the listed categories.",
+    "bad-amount": "The amount must be at least 1.",
+    "bad-year": "Enter a year between 1900 and 2200.",
+    "bad-rate": "The rate must be a number of percent, 0 or more — or left blank for 'not provided'.",
     "bad-target": "The target must be at least 1 coin.",
     "not-found": "That record no longer exists.",
     "empty-name": "Give the activity a name first.",
@@ -5479,8 +5493,112 @@ function renderEconomy() {
     }).join("")}</tbody></table>` : '<div class="empty">No rewards yet — log study time or complete homework and your first coins appear here.</div>';
     renderMarketplace();
 }
+/* ------------------------------------------- Absolute Investment (Stage 6)
+   Pure view over ECO.aiCompute — every number shown is derived from the
+   entries on each render, so edits/deletes recalculate by construction. */
+let aiEditId = null;
+const aiFmt = n => n === null || n === undefined ? "—" : Math.round(n).toLocaleString("en-IN");
+const aiFmt2 = n => n === null || n === undefined ? "—" : n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+function renderAbsInvest() {
+    if (!window.ECO || !state.economy) return;
+    const e = state.economy, ai = e.absoluteInvestment;
+    const c = ECO.aiCompute(e);
+    const T = c.totals;
+    $("aiTotals").innerHTML = `<div class="statline">
+<div class="stat"><strong>${aiFmt(T.nominal)}</strong><span class="muted">original cumulative (as recorded)</span></div>
+<div class="stat"><strong>${aiFmt(T.inflation)}</strong><span class="muted">inflation-adjusted${c.inflationRate === null ? " · no rate provided" : " · " + (c.inflationRate * 100).toFixed(2).replace(/\.?0+$/, "") + "%/yr"}</span></div>
+<div class="stat"><strong>${aiFmt(T.growth)}</strong><span class="muted">hypothetical +${(c.growthRate * 100).toFixed(2).replace(/\.?0+$/, "")}% growth scenario</span></div>
+<div class="stat"><strong>${aiFmt(T.documented)}</strong><span class="muted">documented</span></div>
+<div class="stat"><strong>${aiFmt(T.estimated)}</strong><span class="muted">estimated</span></div>
+</div>${c.inflationRate === null ? '<p class="muted small">The inflation-adjusted column shows no number until you provide a rate below. Historical inflation is never guessed, fetched or invented — a missing rate is shown honestly as missing.</p>' : ""}<p class="muted small">The +${(c.growthRate * 100).toFixed(2).replace(/\.?0+$/, "")}% scenario is a separate what-if. It is not interest owed, and it is never combined or compounded with the inflation scenario.</p>`;
+    $("aiRates").innerHTML = `<div class="formgrid" style="grid-template-columns:1fr 1fr 1fr">
+<div><label class="muted small">Annual inflation rate you provide (% — blank = not provided)</label><input type="number" min="0" step="0.1" id="aiInflInput" placeholder="e.g. 6" value="${ai.annualInflationRate === null ? "" : (ai.annualInflationRate * 100)}"></div>
+<div><label class="muted small">Hypothetical additional growth (% — defaults to 4)</label><input type="number" min="0" step="0.1" id="aiGrowthInput" value="${(ai.additionalGrowthRate * 100)}"></div>
+<div><label class="muted small">Target year for scenarios</label><input type="number" min="1900" max="2200" step="1" id="aiTargetInput" value="${c.targetYear}" disabled title="The current year — scenarios always project to today"></div>
+</div>`;
+    const setRate = (inp, fn) => inp.addEventListener("change", () => {
+        const raw = inp.value.trim();
+        const r = ECO[fn](state.economy, raw === "" ? null : Number(raw) / 100);
+        if (!r.ok) { alert(ecoWhy(r)); renderAbsInvest(); return; }
+        save("econ"); renderAbsInvest();
+    });
+    setRate($("aiInflInput"), "aiSetInflation"); setRate($("aiGrowthInput"), "aiSetGrowth");
+    $("aiAssump").innerHTML = `<details open><summary class="muted"><b>Calculation assumptions (always visible with the numbers)</b></summary><ul class="muted small" style="margin:8px 0 0 18px">${c.assumptions.map(a => `<li>${esc(a)}</li>`).join("")}</ul></details>`;
+    const catOpts = ECO.AI_CATEGORIES.map(ct => `<option value="${ct.id}">${esc(ct.name)}</option>`).join("");
+    $("aiForm").innerHTML = `<div class="formgrid">
+<div><label class="muted small">Year</label><input type="number" id="aiYear" min="1900" max="2200" step="1" value="${new Date().getFullYear()}"></div>
+<div><label class="muted small">Category</label><select id="aiCatSel">${catOpts}</select></div>
+<div><label class="muted small">Amount (as recorded)</label><input type="number" id="aiAmt" min="1" step="1" placeholder="e.g. 12000"></div>
+<div><label class="muted small">Basis</label><select id="aiStatus"><option value="estimated">Estimated</option><option value="documented">Documented (record/receipt)</option></select></div>
+<div class="full"><label class="muted small">Description</label><input id="aiDesc" placeholder="e.g. School fees, class 10"></div>
+<div class="full"><label class="muted small">Notes (optional)</label><input id="aiNotes" placeholder="Anything worth remembering about this figure"></div>
+<div class="full"><button type="button" class="action" id="aiAdd">+ Add entry</button></div></div>`;
+    $("aiAdd").addEventListener("click", () => {
+        const r = ECO.aiAddEntry(state.economy, { year: $("aiYear").value, category: $("aiCatSel").value, amount: $("aiAmt").value, status: $("aiStatus").value, desc: $("aiDesc").value, notes: $("aiNotes").value });
+        if (!r.ok) { alert(ecoWhy(r)); return; }
+        $("aiAmt").value = ""; $("aiDesc").value = ""; $("aiNotes").value = "";
+        save("econ"); renderAbsInvest();
+    });
+    const CATN = id2 => (ECO.aiCat(id2) || { name: id2 }).name;
+    const STP = st => st === "documented" ? '<span class="pill">📄 documented</span>' : '<span class="pill">≈ estimated</span>';
+    const rows = ai.entries.slice().sort((a, b) => (Number(b.period) || 0) - (Number(a.period) || 0) || (b.createdAt || 0) - (a.createdAt || 0));
+    $("aiEntries").innerHTML = rows.length ? `<table class="tbl"><thead><tr><th>Year</th><th>Category</th><th>Description</th><th style="text-align:right">Amount</th><th>Basis</th><th>Notes</th><th></th></tr></thead><tbody>${rows.map(en => {
+        if (en.id === aiEditId) return `<tr>
+<td><input type="number" min="1900" max="2200" data-aiedit="${en.id}" data-f="year" value="${esc(en.period)}" style="max-width:90px"></td>
+<td><select data-aiedit="${en.id}" data-f="category">${ECO.AI_CATEGORIES.map(ct => `<option value="${ct.id}" ${ct.id === en.category ? "selected" : ""}>${esc(ct.name)}</option>`).join("")}</select></td>
+<td><input data-aiedit="${en.id}" data-f="desc" value="${esc(en.desc)}" style="min-width:120px"></td>
+<td><input type="number" min="1" data-aiedit="${en.id}" data-f="amount" value="${en.amount}" style="max-width:100px"></td>
+<td><select data-aiedit="${en.id}" data-f="status"><option value="estimated" ${en.status !== "documented" ? "selected" : ""}>Estimated</option><option value="documented" ${en.status === "documented" ? "selected" : ""}>Documented</option></select></td>
+<td><input data-aiedit="${en.id}" data-f="notes" value="${esc(en.notes)}" style="min-width:100px"></td>
+<td style="white-space:nowrap"><button type="button" class="action" data-aisave="${en.id}">Save</button> <button type="button" class="action secondary" data-aicancel="1">Cancel</button></td></tr>`;
+        return `<tr><td>${esc(en.period || "—")}</td><td>${esc(CATN(en.category))}</td><td>${esc(en.desc || "—")}</td><td style="text-align:right"><b>${aiFmt(en.amount)}</b></td><td>${STP(en.status)}</td><td class="muted small">${esc(en.notes || "")}</td>
+<td style="white-space:nowrap"><button type="button" class="action secondary" data-aied="${en.id}">Edit</button> <button type="button" class="danger" data-aidel="${en.id}">Delete</button></td></tr>`;
+    }).join("")}</tbody></table>` : '<div class="empty">No entries yet. Add documented figures or honest estimates — both are welcome, and both are always labelled.</div>';
+    const E_ = $("aiEntries");
+    E_.querySelectorAll("[data-aied]").forEach(b => b.addEventListener("click", () => { aiEditId = b.dataset.aied; renderAbsInvest(); }));
+    E_.querySelectorAll("[data-aicancel]").forEach(b => b.addEventListener("click", () => { aiEditId = null; renderAbsInvest(); }));
+    E_.querySelectorAll("[data-aisave]").forEach(b => b.addEventListener("click", () => {
+        const eid = b.dataset.aisave, patch = {};
+        E_.querySelectorAll(`[data-aiedit="${eid}"]`).forEach(inp => { patch[inp.dataset.f] = inp.value; });
+        const r = ECO.aiEditEntry(state.economy, eid, patch);
+        if (!r.ok) { alert(ecoWhy(r)); return; }
+        aiEditId = null; save("econ"); renderAbsInvest();
+    }));
+    E_.querySelectorAll("[data-aidel]").forEach(b => b.addEventListener("click", () => {
+        if (!confirm("Delete this entry? All totals and scenarios recalculate immediately.")) return;
+        const r = ECO.aiDeleteEntry(state.economy, b.dataset.aidel);
+        if (!r.ok) { alert(ecoWhy(r)); return; }
+        if (aiEditId === b.dataset.aidel) aiEditId = null;
+        save("econ"); renderAbsInvest();
+    }));
+    $("aiYears").innerHTML = c.byYear.length ? `<table class="tbl"><thead><tr><th>Year</th><th style="text-align:right">Nominal</th><th style="text-align:right">Inflation-adj.</th><th style="text-align:right">+growth</th><th style="text-align:right">doc / est</th></tr></thead><tbody>${c.byYear.map(y => `<tr><td>${y.year}</td><td style="text-align:right">${aiFmt(y.nominal)}</td><td style="text-align:right">${aiFmt(y.inflation)}</td><td style="text-align:right">${aiFmt(y.growth)}</td><td style="text-align:right" class="muted small">${aiFmt(y.documented)} / ${aiFmt(y.estimated)}</td></tr>`).join("")}</tbody></table>` : '<div class="empty">No yearly figures yet.</div>';
+    $("aiCats").innerHTML = `<table class="tbl"><thead><tr><th>Category</th><th style="text-align:right">Nominal</th><th style="text-align:right">Inflation-adj.</th><th style="text-align:right">+growth</th><th style="text-align:right">doc / est</th></tr></thead><tbody>${c.byCategory.map(ct => `<tr${ct.count ? "" : ' class="muted"'}><td>${esc(ct.name)}${ct.count ? "" : " —"}</td><td style="text-align:right">${aiFmt(ct.nominal)}</td><td style="text-align:right">${aiFmt(ct.inflation)}</td><td style="text-align:right">${aiFmt(ct.growth)}</td><td style="text-align:right" class="muted small">${aiFmt(ct.documented)} / ${aiFmt(ct.estimated)}</td></tr>`).join("")}</tbody></table>`;
+    /* simple SVG grouped bars: one group per year, up to three separate scenario bars */
+    const W = 640, H = 220, pad = 28;
+    const series = c.byYear.length ? c.byYear : [];
+    const maxV = Math.max(1, ...series.flatMap(y => [y.nominal, y.inflation === null ? 0 : y.inflation, y.growth]));
+    const gw = series.length ? Math.min(90, (W - pad * 2) / series.length) : 0;
+    const bars = series.map((y, i) => {
+        const x0 = pad + i * gw;
+        const mk = (v, col, off) => v === null ? "" : `<rect x="${(x0 + off * gw * 0.26).toFixed(1)}" y="${(H - pad - (v / maxV) * (H - pad * 2)).toFixed(1)}" width="${(gw * 0.24).toFixed(1)}" height="${((v / maxV) * (H - pad * 2)).toFixed(1)}" fill="${col}" opacity="0.85"><title>${y.year} · ${aiFmt2(v)}</title></rect>`;
+        return mk(y.nominal, "#8a8f98", 0) + mk(y.inflation, "#4f7cff", 1) + mk(y.growth, "#27a06b", 2) +
+          `<text x="${(x0 + gw * 0.38).toFixed(1)}" y="${H - 8}" font-size="10" text-anchor="middle" fill="currentColor" opacity="0.65">${y.year}</text>`;
+    }).join("");
+    $("aiChart").innerHTML = series.length ? `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px" role="img" aria-label="Expenditure per year: nominal, inflation-adjusted and hypothetical growth shown as separate bars">${bars}</svg>
+<div class="row" style="justify-content:flex-start;gap:14px"><span class="muted small">⬛ nominal</span><span class="muted small" style="color:#4f7cff">⬛ inflation-adjusted${c.inflationRate === null ? " (no rate — not drawn)" : ""}</span><span class="muted small" style="color:#27a06b">⬛ hypothetical +${(c.growthRate * 100).toFixed(2).replace(/\.?0+$/, "")}%</span></div>` : '<div class="empty">The chart appears once entries have years.</div>';
+    $("aiSnaps").innerHTML = `<div class="row" style="justify-content:flex-start;gap:8px"><button type="button" class="action secondary" id="aiSnapBtn">💾 Save a snapshot of today's calculation</button><span class="muted small">Snapshots are optional keepsakes of a calculation — deleting one changes nothing.</span></div>` +
+      (ai.calculationHistory.length ? `<table class="tbl" style="margin-top:10px"><thead><tr><th>Saved</th><th>Label</th><th style="text-align:right">Nominal</th><th style="text-align:right">Inflation-adj.</th><th style="text-align:right">+growth</th><th></th></tr></thead><tbody>${ai.calculationHistory.slice().sort((a, b) => (b.ts || 0) - (a.ts || 0)).map(h => `<tr><td>${esc(new Date(h.ts || 0).toISOString().slice(0, 10))}</td><td>${esc(h.label || "—")}</td><td style="text-align:right">${aiFmt(h.totals && h.totals.nominal)}</td><td style="text-align:right">${aiFmt(h.totals && h.totals.inflation)}</td><td style="text-align:right">${aiFmt(h.totals && h.totals.growth)}</td><td><button type="button" class="danger" data-aisnapdel="${esc(h.id)}">Delete</button></td></tr>`).join("")}</tbody></table>` : "");
+    $("aiSnapBtn").addEventListener("click", () => {
+        const label = prompt("Optional label for this snapshot (can be blank):") ;
+        if (label === null) return;
+        ECO.aiSnapshot(state.economy, label); save("econ"); renderAbsInvest();
+    });
+    $("aiSnaps").querySelectorAll("[data-aisnapdel]").forEach(b => b.addEventListener("click", () => {
+        ECO.aiDeleteSnapshot(state.economy, b.dataset.aisnapdel); save("econ"); renderAbsInvest();
+    }));
+}
 function renderAll() {
-    [ecoTick, renderEconomy, renderBatches, updateCountdowns, renderSummary, renderSyllabus, renderStudy, renderTasks, renderExtra, renderExams, renderExamSummary, renderTracking, renderInsights, renderAnalytics, renderSettings, renderToday, renderMarks, renderQuestions, renderFeynman, renderWorkout, renderDash, renderDream, renderLift, renderDeen, renderLib, renderBiz, renderFlash, renderMistakes, renderReport, renderHomework, renderHof, renderTmrw, renderGoal10, renderReadTimer, renderTrend, renderSubjTrend, renderMarkTrend, renderRdStats, renderHeat, renderPlan, renderQuiz, renderRem, renderSR, renderMovies, renderResearch, renderRuns, renderKarate, renderHobbyCat, renderWkSummary, renderBalance, hbRender, renderQuests, renderDayCover, renderSleep, renderDayCfg, renderDayAnalytics, renderAi, renderRevSched, renderPapers, renderReview, renderGoals, renderRewards, renderWotd, renderCommon, renderKGoals, renderChallenges, renderHealth, renderHealthAn, renderBk].forEach(safeRun);
+    [ecoTick, renderEconomy, renderAbsInvest, renderBatches, updateCountdowns, renderSummary, renderSyllabus, renderStudy, renderTasks, renderExtra, renderExams, renderExamSummary, renderTracking, renderInsights, renderAnalytics, renderSettings, renderToday, renderMarks, renderQuestions, renderFeynman, renderWorkout, renderDash, renderDream, renderLift, renderDeen, renderLib, renderBiz, renderFlash, renderMistakes, renderReport, renderHomework, renderHof, renderTmrw, renderGoal10, renderReadTimer, renderTrend, renderSubjTrend, renderMarkTrend, renderRdStats, renderHeat, renderPlan, renderQuiz, renderRem, renderSR, renderMovies, renderResearch, renderRuns, renderKarate, renderHobbyCat, renderWkSummary, renderBalance, hbRender, renderQuests, renderDayCover, renderSleep, renderDayCfg, renderDayAnalytics, renderAi, renderRevSched, renderPapers, renderReview, renderGoals, renderRewards, renderWotd, renderCommon, renderKGoals, renderChallenges, renderHealth, renderHealthAn, renderBk].forEach(safeRun);
 }
 safeRun(initNav);
 safeRun(applyTheme);

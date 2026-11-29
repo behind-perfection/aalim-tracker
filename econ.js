@@ -502,6 +502,172 @@
     return { ok: true, tx: res.tx, goal: goalView(e, g) };
   }
 
+  /* ------------------------------------- Stage 6: absolute investment
+     Estimated family expenditure over the years — NOT debt, NOT a repayment
+     obligation, NOT a measure of anyone's worth. Figures live apart from the
+     coin wallet; nothing here can spend, owe or deduct a single coin.
+
+     Three numbers, always computed and shown SEPARATELY:
+       1. nominal      — the sum exactly as recorded
+       2. inflation    — each entry × (1+r)^(targetYear − entryYear), with the
+                         USER-PROVIDED rate r only. r === null means "unknown":
+                         the scenario reports null and the UI says so. We never
+                         fetch, guess or invent historical inflation.
+       3. growth       — each entry × (1+g)^(targetYear − entryYear) with the
+                         hypothetical additional rate g (default 4%). This is
+                         a what-if scenario, not interest owed.
+     r and g are NEVER combined or compounded together. Entries without a
+     valid year count toward the nominal total only, and are reported as
+     excluded so nothing is silently dropped. Everything is derived from the
+     entry list on every call — editing or deleting recalculates by
+     construction; there is no stored total that could go stale. */
+  var AI_CATEGORIES = [
+    { id: "education",        name: "Education" },
+    { id: "food",             name: "Food" },
+    { id: "healthcare",       name: "Healthcare" },
+    { id: "clothing",         name: "Clothing" },
+    { id: "technology",       name: "Technology" },
+    { id: "transport",        name: "Transport" },
+    { id: "extracurriculars", name: "Extracurriculars" },
+    { id: "other",            name: "Other necessities" }
+  ];
+  function aiCat(cid) {
+    var hit = null;
+    AI_CATEGORIES.forEach(function (c) { if (c.id === cid) hit = c; });
+    return hit;
+  }
+  function aiFind(e, eid) {
+    var hit = null;
+    (e.absoluteInvestment.entries || []).forEach(function (en) { if (en && en.id === eid) hit = en; });
+    return hit;
+  }
+  function aiYearOf(en) {
+    var y = int(en && en.period);
+    return y >= 1900 && y <= 2200 ? y : null;
+  }
+  function aiSanitizeEntry(spec) {
+    spec = spec || {};
+    var cat = String(spec.category || "other");
+    if (!aiCat(cat)) return { ok: false, why: "bad-category" };
+    var amount = pos(spec.amount);
+    if (!(amount > 0)) return { ok: false, why: "bad-amount" };
+    var year = int(spec.year !== undefined ? spec.year : spec.period);
+    if (year < 1900 || year > 2200) return { ok: false, why: "bad-year" };
+    var status = String(spec.status || "estimated") === "documented" ? "documented" : "estimated";
+    return {
+      ok: true, entry: {
+        category: cat, amount: amount, period: String(year), status: status,
+        desc: String(spec.desc || "").trim().slice(0, 200),
+        notes: String(spec.notes || "").trim().slice(0, 500),
+        recurring: !!spec.recurring
+      }
+    };
+  }
+  function aiAddEntry(e, spec) {
+    var v = aiSanitizeEntry(spec);
+    if (!v.ok) return v;
+    var en = Object.assign({ id: (spec && spec.id) || id("ai"), createdAt: Date.now() }, v.entry);
+    e.absoluteInvestment.entries.push(en);
+    return { ok: true, entry: en };
+  }
+  function aiEditEntry(e, eid, patch) {
+    var en = aiFind(e, eid);
+    if (!en) return { ok: false, why: "not-found" };
+    patch = patch || {};
+    var merged = {
+      category: patch.category !== undefined ? patch.category : en.category,
+      amount: patch.amount !== undefined ? patch.amount : en.amount,
+      year: patch.year !== undefined ? patch.year : (patch.period !== undefined ? patch.period : en.period),
+      status: patch.status !== undefined ? patch.status : en.status,
+      desc: patch.desc !== undefined ? patch.desc : en.desc,
+      notes: patch.notes !== undefined ? patch.notes : en.notes,
+      recurring: patch.recurring !== undefined ? patch.recurring : en.recurring
+    };
+    var v = aiSanitizeEntry(merged);
+    if (!v.ok) return v;
+    Object.assign(en, v.entry);                  /* totals are derived — recalculation is automatic */
+    return { ok: true, entry: en };
+  }
+  function aiDeleteEntry(e, eid) {
+    var before = e.absoluteInvestment.entries.length;
+    e.absoluteInvestment.entries = e.absoluteInvestment.entries.filter(function (en) { return !(en && en.id === eid); });
+    return e.absoluteInvestment.entries.length < before ? { ok: true } : { ok: false, why: "not-found" };
+  }
+  /* rates are fractions (0.06 = 6%); null means "user has not provided one" */
+  function aiSetInflation(e, rate) {
+    if (rate === null || rate === undefined || rate === "") { e.absoluteInvestment.annualInflationRate = null; return { ok: true, rate: null }; }
+    var r = Number(rate);
+    if (!Number.isFinite(r) || r < 0) return { ok: false, why: "bad-rate" };
+    e.absoluteInvestment.annualInflationRate = r;
+    return { ok: true, rate: r };
+  }
+  function aiSetGrowth(e, rate) {
+    if (rate === null || rate === undefined || rate === "") rate = 0.04;
+    var g = Number(rate);
+    if (!Number.isFinite(g) || g < 0) return { ok: false, why: "bad-rate" };
+    e.absoluteInvestment.additionalGrowthRate = g;
+    return { ok: true, rate: g };
+  }
+  function aiCompute(e, opts) {
+    opts = opts || {};
+    var ai = e.absoluteInvestment;
+    var targetYear = int(opts.targetYear) || int(todayStr().slice(0, 4));
+    var r = ai.annualInflationRate;              /* fraction or null */
+    var g = ai.additionalGrowthRate;             /* fraction */
+    var T = { nominal: 0, inflation: r === null ? null : 0, growth: 0, documented: 0, estimated: 0 };
+    var years = {}, cats = {}, excludedNoYear = 0;
+    AI_CATEGORIES.forEach(function (c) { cats[c.id] = { category: c.id, name: c.name, nominal: 0, inflation: r === null ? null : 0, growth: 0, documented: 0, estimated: 0, count: 0 }; });
+    (ai.entries || []).forEach(function (en) {
+      if (!en) return;
+      var amt = pos(en.amount);
+      var cat = cats[en.category] || cats.other;
+      T.nominal += amt; cat.nominal += amt; cat.count++;
+      if (en.status === "documented") { T.documented += amt; cat.documented += amt; }
+      else { T.estimated += amt; cat.estimated += amt; }
+      var y = aiYearOf(en), yr = null;
+      if (y === null) { excludedNoYear++; }
+      else {
+        var n = targetYear - y;
+        var gi = amt * Math.pow(1 + g, n);
+        T.growth += gi; cat.growth += gi;
+        if (r !== null) { var ii = amt * Math.pow(1 + r, n); T.inflation += ii; cat.inflation += ii; }
+        yr = years[y] || (years[y] = { year: y, nominal: 0, inflation: r === null ? null : 0, growth: 0, documented: 0, estimated: 0, count: 0 });
+        yr.nominal += amt; yr.growth += gi; yr.count++;
+        if (r !== null) yr.inflation += ii;
+        if (en.status === "documented") yr.documented += amt; else yr.estimated += amt;
+      }
+    });
+    var byYear = Object.keys(years).map(function (k) { return years[k]; }).sort(function (a, b) { return a.year - b.year; });
+    var byCategory = AI_CATEGORIES.map(function (c) { return cats[c.id]; }).filter(function (c) { return c.count > 0 || true; });
+    var pct = function (x) { return x === null ? "not provided" : (x * 100).toFixed(2).replace(/\.?0+$/, "") + "% per year"; };
+    var assumptions = [
+      "Figures are estimated family expenditure in the units you recorded them — not debt, not a repayment obligation, not a measure of personal worth.",
+      "Nominal total: every entry summed exactly as recorded.",
+      "Inflation-adjusted: each entry × (1 + r) to the power of (target year − entry year), r = " + pct(r) + (r === null ? " — no rate has been provided, so this scenario shows no number. Historical inflation is never guessed or invented." : " (the rate you configured)."),
+      "Hypothetical growth scenario: each entry × (1 + g) to the power of (target year − entry year), g = " + pct(g) + " — a separate what-if, never added to or compounded with inflation, and never interest owed.",
+      "Target year for both scenarios: " + targetYear + ".",
+      "Documented = backed by a record/receipt; Estimated = your best guess. Both are shown separately in every breakdown.",
+      excludedNoYear ? excludedNoYear + " entr" + (excludedNoYear === 1 ? "y has" : "ies have") + " no valid year: counted in the nominal total only, excluded from the two scenarios (nothing is silently dropped)." : "Every entry has a valid year.",
+      "All totals are recalculated from the entry list on every view — editing or deleting an entry updates everything immediately."
+    ];
+    return {
+      targetYear: targetYear, inflationRate: r, growthRate: g,
+      totals: T, byYear: byYear, byCategory: byCategory,
+      excludedNoYear: excludedNoYear, assumptions: assumptions
+    };
+  }
+  function aiSnapshot(e, label) {
+    var c = aiCompute(e);
+    var snap = { id: id("calc"), ts: Date.now(), label: String(label || "").slice(0, 120), targetYear: c.targetYear, totals: c.totals, inflationRate: c.inflationRate, growthRate: c.growthRate };
+    e.absoluteInvestment.calculationHistory.push(snap);
+    return { ok: true, snapshot: snap };
+  }
+  function aiDeleteSnapshot(e, sid) {
+    var before = e.absoluteInvestment.calculationHistory.length;
+    e.absoluteInvestment.calculationHistory = e.absoluteInvestment.calculationHistory.filter(function (h) { return !(h && h.id === sid); });
+    return e.absoluteInvestment.calculationHistory.length < before ? { ok: true } : { ok: false, why: "not-found" };
+  }
+
   /* ---------------------------------------------------------- normalize */
   function normTx(t) {
     if (!t || typeof t !== "object") return null;
@@ -598,7 +764,9 @@
       if (status !== "documented") status = "estimated";
       entries.push({
         id: String(en.id), category: String(en.category || "other"), desc: String(en.desc || ""),
-        amount: pos(en.amount), period: String(en.period || ""), recurring: !!en.recurring,
+        /* hostile negative amounts are kept at their magnitude — an expense
+           record is never discarded and never becomes a credit */
+        amount: pos(Math.abs(int(en.amount))), period: String(en.period || ""), recurring: !!en.recurring,
         notes: String(en.notes || ""), status: status, createdAt: Number(en.createdAt) || 0
       });
     });
@@ -659,6 +827,10 @@
     findGoal: findGoal, goalSaved: goalSaved, goalView: goalView,
     addGoal: addGoal, editGoal: editGoal, deleteGoal: deleteGoal,
     contribute: contribute, withdrawFromGoal: withdrawFromGoal,
+    AI_CATEGORIES: AI_CATEGORIES, aiCat: aiCat, aiFind: aiFind, aiYearOf: aiYearOf,
+    aiAddEntry: aiAddEntry, aiEditEntry: aiEditEntry, aiDeleteEntry: aiDeleteEntry,
+    aiSetInflation: aiSetInflation, aiSetGrowth: aiSetGrowth, aiCompute: aiCompute,
+    aiSnapshot: aiSnapshot, aiDeleteSnapshot: aiDeleteSnapshot,
     txWallet: txWallet, txSavings: txSavings
   };
   if (typeof module !== "undefined" && module.exports) module.exports = ECO;

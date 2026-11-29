@@ -105,6 +105,27 @@ surgical hooks — `normalize()`, `mergeState()`, and later `renderAll()`/nav.
 6. **Absolute Investment** — nav tab with the exact label, manual +
    year-by-year entries, nominal / inflation / +4% scenarios kept separate,
    category & year breakdowns, SVG chart, assumptions panel.
+   ✔ 135/135 (regression: smoke PASS, lab 55/55, lifequest 168/168 untouched).
+
+   **Stage 6 rules:** three figures, always separate — nominal (plain sum);
+   inflation-adjusted `Σ amount × (1+r)^(target−year)` with the USER-provided
+   `r` only (`r === null` → the scenario reports no number and says why;
+   historical inflation is never fetched, guessed or invented); hypothetical
+   growth `Σ amount × (1+g)^(target−year)` with `g` (default exactly 4%,
+   configurable) — a what-if, not interest owed. `r` and `g` are NEVER
+   combined or compounded together (test 13.4b checks no figure equals the
+   double-compounded value; 13.4c proves identical math when r = g).
+   Categories: education, food, healthcare, clothing, technology, transport,
+   extracurriculars, other necessities — all eight always shown in the
+   breakdown. Documented vs estimated labelled everywhere. Entries without a
+   valid year count nominally and are visibly excluded from scenarios.
+   Totals are derived on every render — edit/delete recalculate by
+   construction. Sanitize policy aligned with the ledger: hostile negative
+   amounts kept at magnitude, never credits. Optional snapshots freeze a
+   calculation without affecting live numbers. Framing pinned by test 14.2:
+   "estimated family expenditure… not debt, not a repayment obligation, not
+   a measure of anyone's worth"; no guilt/punishment language anywhere.
+   The wallet cannot be touched from this page (13.10).
 7. **Dashboard & analytics** — Economy hub with Overview/Earn/Marketplace/
    Bank/Analytics tabs + a sixth tab reusing the Absolute Investment panel.
 8. **Backup/sync/offline** — verify export/import/sync carry the economy
