@@ -842,6 +842,16 @@ JSDOM.fromFile(path.resolve(ROOT, "index.html"), {
         const navBtns = [...win.document.querySelectorAll("#nav button")].map(b => b.textContent);
         return navBtns.some(t => t.includes("Economy")) && !!win.document.getElementById("economy");
       })());
+      ok("8.1b Economy + Absolute Investment are reachable through the VISIBLE nav (sidebar hub, subtabs, search menu)", (() => {
+        const hubOk = win.eval("(() => { const h = HUBS.find(x => x.id === 'progress'); return !!h && h.pages.some(p => p[0] === 'economy' && p[1] === 'Economy') && h.pages.some(p => p[0] === 'absinvest' && p[1] === 'Absolute Investment'); })()");
+        const navfOk = win.eval("NAVF.some(n => n.id === 'economy') && NAVF.some(n => n.id === 'absinvest')");
+        win.eval("showPage('economy'); navSync('economy');");
+        const subLabels = win.eval("[...document.querySelectorAll('#subtabs button')].map(b => b.textContent.trim()).join('|')");
+        win.eval("menuOpen(); document.getElementById('mq').value = 'eco'; menuRender();");
+        const menuTxt = win.eval("[...document.querySelectorAll('#menu .mg button')].map(b => b.textContent).join('|')");
+        win.eval("menuClose();");
+        return hubOk === true && navfOk === true && subLabels.includes("Economy") && subLabels.includes("Absolute Investment") && menuTxt.includes("Economy");
+      })());
       ok("8.2 renderEconomy populates wallet, settings and history", (() => {
         win.eval("showPage('economy'); renderEconomy();");
         const d = win.document;
