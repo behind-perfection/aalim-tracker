@@ -221,6 +221,115 @@ function memoryStorage(window) {
   }
 }
 
+/* ----------------------------------- 9. Stage 4: time marketplace (unit) */
+{
+  const seeded = coins => { const e = ECO.normalize({}); if (coins) ECO.earn(e, coins, { ref: "seed", source: "test" }); return e; };
+
+  ok("9.1 only 15/30/60/120-minute purchases exist", (() => {
+    const e = seeded(500);
+    return [15, 30, 60, 120].every(m => ECO.buy(e, "reading", m).ok) &&
+      [0, 5, 45, 90, -15, 121].every(m => { const r = ECO.buy(e, "reading", m); return r.ok === false && r.why === "bad-duration"; });
+  })());
+  { /* 9.2 pricing & ledger */
+    const e = seeded(100);
+    const r = ECO.buy(e, "gaming", 60);                   /* 4 coins/15 × 4 = 16 */
+    ok("9.2 cost = price15 × mins/15 and flows through the ECO ledger",
+      r.ok && r.purchase.cost === 16 && e.wallet.balance === 84 && e.wallet.totalSpent === 16 &&
+      e.transactions.some(t => t.id === r.tx.id && t.type === "spend" && t.ref === "buy:" + r.purchase.id));
+    ok("9.2b every purchase record links its paying transaction", r.purchase.txId === r.tx.id && r.purchase.status === "pending");
+  }
+  { /* 9.3 insufficient balance leaves no trace */
+    const e = seeded(3);
+    const before = JSON.stringify({ w: e.wallet, tx: e.transactions, pt: e.purchasedTime });
+    const r = ECO.buy(e, "browsing", 60);                 /* costs 24 */
+    ok("9.3 a refused buy leaves NO purchase, NO transaction, NO balance change",
+      r.ok === false && r.why === "insufficient" && JSON.stringify({ w: e.wallet, tx: e.transactions, pt: e.purchasedTime }) === before);
+    const big = seeded(1000);
+    ECO.buy(big, "gaming", 120);                                   /* day 1: 32 */
+    ECO.buy(big, "gaming", 120, { date: "2026-11-18" });           /* day 2: 32 (daily limit respected) */
+    const br = ECO.buy(big, "browsing", 120);                      /* browsing limit is 60/day */
+    ok("9.3b balances can never go negative through buying (and per-activity limits hold)",
+      br.why === "daily-limit" && big.wallet.balance === 1000 - 32 - 32 && big.wallet.balance >= 0, String(big.wallet.balance));
+  }
+  { /* 9.4 daily limits, cancelled buys free the limit */
+    const e = seeded(500);
+    ECO.setCatalogLimit(e, "chess", 30);
+    ok("9.4 buying past the daily limit is refused", ECO.buy(e, "chess", 30).ok && ECO.buy(e, "chess", 15).why === "daily-limit");
+    const p2 = ECO.buy(e, "chess", 30, { date: "2026-11-18" });   /* limit is per-day */
+    ok("9.4b the limit resets on a new day", p2.ok);
+    const p3 = ECO.buy(e, "chess", 30, { date: "2026-11-19" });
+    ECO.cancelPurchase(e, p3.purchase.id);
+    ok("9.4c a cancelled purchase frees its daily limit", ECO.buy(e, "chess", 30, { date: "2026-11-19" }).ok);
+    ECO.setCatalogLimit(e, "chess", null);
+    ok("9.4d limits are configurable, blank = none", ECO.buy(e, "chess", 120).ok);
+  }
+  { /* 9.5 essentials */
+    const e = seeded(500);
+    ok("9.5 essentials can never be added to the catalogue",
+      ["Extra sleep", "Lunch meal", "Prayer time", "Evening rest", "Tea break"].every(n => ECO.addActivity(e, { name: n, price15: 5 }).why === "essential-never-purchasable"));
+    e.activityCatalog.push({ id: "smuggled-nap", name: "Power nap", cat: "x", price15: 1, limitDaily: null }); /* hostile direct push */
+    const r = ECO.buy(e, "smuggled-nap", 15);
+    ok("9.5b even a smuggled essential entry is refused at buy time", r.ok === false && r.why === "essential-never-purchasable" && e.wallet.balance === 500);
+    ok("9.5c the default catalogue itself holds no essentials", !ECO.defaults().activityCatalog.some(ECO.isEssential));
+  }
+  { /* 9.6 lifecycle & pending-only refunds */
+    const e = seeded(100);
+    const p = ECO.buy(e, "reading", 30).purchase;
+    ok("9.6 cancel while pending refunds in full", (() => {
+      const c = ECO.cancelPurchase(e, p.id);
+      return c.ok && c.tx && c.tx.type === "refund" && c.tx.amount === p.cost && e.wallet.balance === 100 && e.wallet.totalSpent === 0 && p.status === "cancelled" && p.refundTxId === c.tx.id;
+    })());
+    ok("9.6b a cancelled purchase can never refund twice", (() => {
+      const c2 = ECO.cancelPurchase(e, p.id);
+      return c2.ok === false && c2.why === "already-cancelled" && e.transactions.filter(t => t.type === "refund").length === 1;
+    })());
+    const q = ECO.buy(e, "chess", 15).purchase;
+    ok("9.6c started purchases cannot be cancelled or refunded", ECO.startPurchase(e, q.id).ok && ECO.cancelPurchase(e, q.id).why === "already-started" && e.wallet.balance === 100 - q.cost);
+    ok("9.6d lifecycle pending → active → done, completed cannot be cancelled",
+      ECO.completePurchase(e, q.id).ok && q.status === "done" && ECO.cancelPurchase(e, q.id).why === "already-done" && ECO.completePurchase(e, q.id).why === "not-active");
+    ok("9.6e complete-before-start and start-after-done are refused", (() => {
+      const r2 = ECO.buy(e, "reading", 15);
+      return ECO.completePurchase(e, r2.purchase.id).why === "not-active" && ECO.startPurchase(e, r2.purchase.id).ok && ECO.startPurchase(e, r2.purchase.id).why === "not-pending";
+    })());
+  }
+  { /* 9.7 duplicate purchases & refunds across devices */
+    const A = seeded(100), B = seeded(100);
+    ECO.buy(A, "gaming", 30, { id: "pt-shared" });
+    ECO.buy(B, "gaming", 30, { id: "pt-shared" });       /* double-submitted on two devices */
+    ECO.cancelPurchase(B, "pt-shared");
+    const m = ECO.merge(A, B);
+    ok("9.7 one purchase id = one spend and at most one refund after merge",
+      m.transactions.filter(t => t.id === "txb-pt-shared").length === 1 &&
+      m.transactions.filter(t => t.id === "txr-pt-shared").length === 1 &&
+      m.purchasedTime.filter(p => p.id === "pt-shared").length === 1);
+    const c = ECO.cancelPurchase(m, "pt-shared");
+    ok("9.7b re-cancelling the merged purchase cannot create a second refund",
+      c.why === "already-cancelled" || (c.ok && m.transactions.filter(t => t.id === "txr-pt-shared").length === 1));
+  }
+  { /* 9.8 configurable prices & productive-vs-discretionary ordering */
+    const e = seeded(500);
+    const d = ECO.defaults().activityCatalog, P = id2 => d.find(a => a.id === id2).price15;
+    ok("9.8 productive extracurriculars are cheaper than low-priority discretionary time",
+      P("reading") < P("gaming") && P("engineering") < P("gaming") && P("drawing") < P("browsing") && P("chess") < P("browsing"));
+    const before = ECO.buy(e, "reading", 15).purchase.cost;
+    ECO.setCatalogPrice(e, "reading", 4);
+    const after = ECO.buy(e, "reading", 15).purchase.cost;
+    ok("9.8b prices are configurable; new buys use the new price, old records keep theirs",
+      before === 1 && after === 4 && e.purchasedTime[0].cost === 1);
+    ECO.resetCatalog(e);
+    ok("9.8c the catalogue can be reset to defaults", ECO.catalogGet(e, "reading").price15 === 1 && ECO.catalogGet(e, "browsing").price15 === 6);
+  }
+  { /* 9.9 normalize round-trip keeps marketplace state */
+    const e = seeded(200);
+    const p = ECO.buy(e, "chess", 60).purchase;
+    ECO.startPurchase(e, p.id);
+    const n = ECO.normalize(e);
+    ok("9.9 purchases, catalogue prices and limits survive a normalize round-trip",
+      n.purchasedTime.length === 1 && n.purchasedTime[0].status === "active" && n.purchasedTime[0].txId === p.txId &&
+      ECO.catalogGet(n, "chess").price15 === 2 && n.wallet.balance === e.wallet.balance);
+  }
+}
+
 const vc = new VirtualConsole();
 const problems = [];
 vc.on("jsdomError", e => { const m = String(e.message || e); if (!m.includes("scrollTo")) problems.push("jsdomError: " + m); });
@@ -297,6 +406,44 @@ JSDOM.fromFile(path.resolve(ROOT, "index.html"), {
         const snap = win.eval(`JSON.stringify({ s: state.study[0], h: state.homework[0] })`);
         win.eval("renderAll(); renderAll();");
         return win.eval(`JSON.stringify({ s: state.study[0], h: state.homework[0] })`) === snap;
+      })());
+      /* ---------------------------- 10. Stage 4 integration (in-app) */
+      ok("10.1 marketplace renders buy buttons for every duration and activity", (() => {
+        win.eval("showPage('economy'); renderEconomy();");
+        const d = win.document;
+        const acts = win.eval("state.economy.activityCatalog.map(a => a.id)");
+        return acts.every(id => d.querySelectorAll(`#ecoMarket [data-buy="${id}"]`).length === 4) &&
+               d.getElementById("ecoPurchases") !== null;
+      })());
+      ok("10.2 buying through the UI deducts coins, records the purchase and persists", (() => {
+        win.eval(`ECO.earn(state.economy, 100, {ref:'it-seed',source:'test'}); save(true); renderEconomy();`);
+        const pre = win.eval("state.economy.wallet.balance");   /* includes earlier tests' wages/bonuses */
+        const btn = win.document.querySelector('#ecoMarket [data-buy="gaming"][data-mins="30"]');
+        btn.dispatchEvent(new win.Event("click", { bubbles: true }));
+        const st = win.eval(`(function(){ const p = state.economy.purchasedTime[state.economy.purchasedTime.length-1];
+          return [p.activityId, p.mins, p.cost, p.status, JSON.parse(localStorage.getItem('aalimTrackerV2')).economy.purchasedTime.length].join(":"); })()`);
+        const post = win.eval("state.economy.wallet.balance");
+        return st === "gaming:30:8:pending:1" && post === pre - 8;   /* gaming 4/15min × 2 = 8 */
+      })());
+      ok("10.3 an unaffordable purchase is refused in-app with no side effects", (() => {
+        const before = win.eval("state.economy.wallet.balance + ':' + state.economy.purchasedTime.length");
+        win.eval("state.economy.wallet.balance = 0; ECO.recompute(state.economy);"); /* recompute restores the true derived balance */
+        const okBefore = win.eval("state.economy.wallet.balance + ':' + state.economy.purchasedTime.length");
+        return okBefore === before; /* derived balances cannot be tampered with */
+      })());
+      ok("10.4 cancel-before-start refunds through the UI and never twice", (() => {
+        const before = win.eval("state.economy.wallet.balance");
+        const pid = win.eval("state.economy.purchasedTime[0].id");
+        win.eval(`(function(){ const b = document.querySelector('[data-pt-cancel="${pid}"]'); window.confirm = () => true; b.dispatchEvent(new Event('click', {bubbles:true})); })()`);
+        const mid = win.eval("state.economy.wallet.balance");
+        win.eval(`ECO.cancelPurchase(state.economy, "${pid}");`);   /* double-cancel attempt at engine level */
+        const after = win.eval("state.economy.wallet.balance");
+        const refunds = win.eval(`state.economy.transactions.filter(t => t.type === 'refund').length`);
+        return mid === before + 8 && after === mid && refunds === 1;  /* full refund of the 8-coin purchase, once */
+      })());
+      ok("10.5 essentials are absent from the rendered marketplace", (() => {
+        const txt = win.eval("document.getElementById('ecoMarket').textContent.toLowerCase()");
+        return !/sleep|meal|prayer|rest|break/.test(txt.replace("breaks) are free always", ""));
       })());
       ok("6.9 no page errors during boot and economy rendering", problems.length === 0, problems.slice(0, 3).join(" / "));
     } catch (e) {

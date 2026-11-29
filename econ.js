@@ -122,6 +122,13 @@
   }
   function addTx(e, type, amount, o) {
     o = o || {};
+    /* ledger integrity: an explicit tx id can only ever exist once — a merge
+       that reunites a purchase with its refund can never double-count it */
+    if (o.id) {
+      var dup = null;
+      (e.transactions || []).forEach(function (t2) { if (t2.id === o.id) dup = t2; });
+      if (dup) return dup;
+    }
     var t = {
       id: o.id || id("tx"), ts: o.ts || Date.now(), date: o.date || todayStr(),
       type: type, amount: type === "adjust" ? int(amount) : pos(amount),
@@ -293,6 +300,125 @@
     return { ok: true, from: days[0] };
   }
 
+  /* --------------------------------------------- Stage 4: time marketplace
+     Buying discretionary time is the ONLY spend path. Rules:
+       · durations 15/30/60/120 min; cost = price15 × mins/15 (integer coins)
+       · essentials are never purchasable — enforced at buy AND catalogue-add
+       · wallet balance is validated first; a refused buy leaves NO trace
+       · per-activity daily limits in minutes (cancelled buys don't count)
+       · lifecycle pending → active → done; only PENDING can be cancelled,
+         cancellation before start = full refund (settings.refundPending)
+       · spend and refund tx ids are deterministic per purchase, so imports
+         and multi-device merges can never pay or refund one purchase twice
+     The ledger (spend/refund) stays the single source of truth. */
+  var ESSENTIAL_RE = /sleep|nap|meal|eat|food|prayer|pray|rest|break|water|hygiene|medic/i;
+  var DURATIONS = [15, 30, 60, 120];
+  function isEssential(a) {
+    return !a || ESSENTIAL_RE.test(String(a.id || "") + " " + String(a.name || ""));
+  }
+  function catalogGet(e, activityId) {
+    var list = e.activityCatalog || [], hit = null;
+    list.forEach(function (a) { if (a.id === activityId) hit = a; });
+    return hit;
+  }
+  function dayUsage(e, activityId, date) {
+    return (e.purchasedTime || []).reduce(function (n, p) {
+      return p && p.activityId === activityId && p.date === date && p.status !== "cancelled" ? n + pos(p.mins) : n;
+    }, 0);
+  }
+  function priceFor(act, mins) { return pos(act.price15) * (int(mins) / 15); }
+  function findPurchase(e, pid) {
+    var hit = null;
+    (e.purchasedTime || []).forEach(function (p) { if (p && p.id === pid) hit = p; });
+    return hit;
+  }
+  function buy(e, activityId, mins, o) {
+    o = o || {};
+    var act = catalogGet(e, activityId);
+    if (!act) return { ok: false, why: "unknown-activity" };
+    if (isEssential(act)) return { ok: false, why: "essential-never-purchasable" };
+    mins = int(mins);
+    if (DURATIONS.indexOf(mins) < 0) return { ok: false, why: "bad-duration" };
+    var date = /^\d{4}-\d{2}-\d{2}$/.test(String(o.date || "")) ? String(o.date) : todayStr();
+    var limit = act.limitDaily === null ? null : pos(act.limitDaily);
+    if (limit !== null && limit > 0 && dayUsage(e, act.id, date) + mins > limit) return { ok: false, why: "daily-limit" };
+    var cost = priceFor(act, mins);
+    if (!(cost > 0)) return { ok: false, why: "bad-price" };
+    if (!canAfford(e, cost)) return { ok: false, why: "insufficient" };
+    var pid = o.id || id("pt");
+    var res = spend(e, cost, {
+      id: "txb-" + pid, ref: "buy:" + pid, source: "market", date: date,
+      note: act.name + " · " + mins + " min"
+    });
+    if (!res.ok) return res;                              /* balance guard — leaves no trace */
+    var p = {
+      id: pid, activityId: act.id, name: act.name, mins: mins, cost: cost, date: date,
+      txId: res.tx.id, refundTxId: "", status: "pending",
+      startedAt: 0, endedAt: 0, createdAt: res.tx.ts || Date.now()
+    };
+    e.purchasedTime.push(p);
+    return { ok: true, purchase: p, tx: res.tx };
+  }
+  function startPurchase(e, pid, ts) {
+    var p = findPurchase(e, pid);
+    if (!p) return { ok: false, why: "not-found" };
+    if (p.status !== "pending") return { ok: false, why: "not-pending" };
+    p.status = "active"; p.startedAt = ts || Date.now();
+    return { ok: true, purchase: p };
+  }
+  function completePurchase(e, pid, ts) {
+    var p = findPurchase(e, pid);
+    if (!p) return { ok: false, why: "not-found" };
+    if (p.status !== "active") return { ok: false, why: "not-active" };
+    p.status = "done"; p.endedAt = ts || Date.now();
+    return { ok: true, purchase: p };
+  }
+  function cancelPurchase(e, pid, ts) {
+    var p = findPurchase(e, pid);
+    if (!p) return { ok: false, why: "not-found" };
+    if (p.status === "active") return { ok: false, why: "already-started" };
+    if (p.status === "done") return { ok: false, why: "already-done" };
+    if (p.status === "cancelled") return { ok: false, why: "already-cancelled" };
+    p.status = "cancelled"; p.endedAt = ts || Date.now();
+    var tx = null;
+    if (e.settings.refundPending && p.refundTxId !== "txr-" + p.id) {
+      /* deterministic refund id: merges can never refund one purchase twice */
+      var r = refund(e, p.cost, { id: "txr-" + p.id, ref: "cancel:" + p.id, source: "market", date: p.date, note: "Cancelled before start: " + p.name + " · " + p.mins + " min" });
+      tx = r.tx;
+      if (tx) { p.refundTxId = tx.id; recompute(e); }
+    }
+    return { ok: true, purchase: p, tx: tx };
+  }
+  function addActivity(e, spec) {
+    spec = spec || {};
+    var name = String(spec.name || "").trim();
+    if (!name) return { ok: false, why: "empty-name" };
+    var cand = { id: String(spec.id || name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || ("act-" + id("a").slice(3))), name: name };
+    if (isEssential(cand)) return { ok: false, why: "essential-never-purchasable" };
+    if (catalogGet(e, cand.id)) return { ok: false, why: "duplicate-activity" };
+    var a = {
+      id: cand.id, name: name, cat: String(spec.cat || "custom"),
+      price15: pos(spec.price15 === undefined ? 3 : spec.price15),
+      limitDaily: spec.limitDaily === null || spec.limitDaily === "" ? null : pos(spec.limitDaily)
+    };
+    if (!(a.price15 > 0)) return { ok: false, why: "bad-price" };
+    e.activityCatalog.push(a);
+    return { ok: true, activity: a };
+  }
+  function setCatalogPrice(e, activityId, price15) {
+    var a = catalogGet(e, activityId);
+    if (!a) return { ok: false, why: "unknown-activity" };
+    a.price15 = pos(price15);                              /* future buys only; past prices stay on their records */
+    return { ok: true, activity: a };
+  }
+  function setCatalogLimit(e, activityId, limitDaily) {
+    var a = catalogGet(e, activityId);
+    if (!a) return { ok: false, why: "unknown-activity" };
+    a.limitDaily = limitDaily === null || limitDaily === "" ? null : pos(limitDaily);
+    return { ok: true, activity: a };
+  }
+  function resetCatalog(e) { e.activityCatalog = defaultCatalog(); return { ok: true }; }
+
   /* ---------------------------------------------------------- normalize */
   function normTx(t) {
     if (!t || typeof t !== "object") return null;
@@ -350,8 +476,9 @@
       var st = String(p.status || "pending");
       if (["pending", "active", "done", "cancelled"].indexOf(st) < 0) st = "pending";
       pt.push({
-        id: String(p.id), activityId: String(p.activityId || ""), mins: pos(p.mins),
-        cost: pos(p.cost), txId: String(p.txId || ""), status: st,
+        id: String(p.id), activityId: String(p.activityId || ""), name: String(p.name || p.activityId || ""),
+        mins: pos(p.mins), cost: pos(p.cost), date: String(p.date || ""),
+        txId: String(p.txId || ""), refundTxId: String(p.refundTxId || ""), status: st,
         startedAt: Number(p.startedAt) || 0, endedAt: Number(p.endedAt) || 0, createdAt: Number(p.createdAt) || 0
       });
     });
@@ -443,6 +570,9 @@
     toSavings: toSavings, fromSavings: fromSavings, canAfford: canAfford,
     claim: claim, claimed: claimed,
     processRewards: processRewards, backfillWages: backfillWages, paidForPrefix: paidForPrefix,
+    DURATIONS: DURATIONS, isEssential: isEssential, catalogGet: catalogGet, dayUsage: dayUsage, priceFor: priceFor,
+    buy: buy, startPurchase: startPurchase, completePurchase: completePurchase, cancelPurchase: cancelPurchase,
+    addActivity: addActivity, setCatalogPrice: setCatalogPrice, setCatalogLimit: setCatalogLimit, resetCatalog: resetCatalog,
     txWallet: txWallet, txSavings: txSavings
   };
   if (typeof module !== "undefined" && module.exports) module.exports = ECO;

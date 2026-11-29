@@ -435,6 +435,8 @@ body.fs-open{overflow:hidden}
 
 <section id="economy" class="page">
 <div class="grid2"><div class="card"><h2>💰 Wallet</h2><div id="ecoWallet"></div></div><div class="card"><h2>🏦 Savings</h2><div id="ecoSavings"></div></div></div>
+<div class="card"><h2>🛒 Time Marketplace</h2><p class="muted">Buy discretionary time with coins. Prices are relative priorities you control — never a measure of worth. Essentials (sleep, meals, prayer, rest, breaks) are free always and can never appear here. Purchases of 15 / 30 / 60 / 120 minutes; cancel before starting for a full refund.</p><div id="ecoMarket"></div></div>
+<div class="card"><h2>⏱️ Purchased time</h2><div id="ecoPurchases"></div></div>
 <div class="card"><h2>⚙️ Earning settings</h2><p class="muted">Fictional coins only — nothing here touches real money. Wages are proportional to logged minutes, capped per day, and every reward is paid exactly once per record. Editing or reopening a completed item never pays twice, and nothing is ever deducted for inactivity.</p><div id="ecoSettings"></div></div>
 <div class="card"><h2>🧾 Reward history</h2><p class="muted">Activity, date, amount, reward type and the source record for every coin earned. Corrections appear as separate audited adjustments — history is never rewritten.</p><div id="ecoHistory"></div></div>
 </section>
@@ -5280,6 +5282,77 @@ function ecoTick() {
     const r = ECO.processRewards(state.economy, view);
     if (r && r.changed) save("econ");
 }
+const ECO_WHY = {
+    "insufficient": "Not enough coins in your wallet — nothing was deducted.",
+    "daily-limit": "That would pass the daily limit you set for this activity.",
+    "essential-never-purchasable": "Essentials are free, always. They can never be bought or sold here.",
+    "bad-duration": "Choose 15, 30, 60 or 120 minutes.",
+    "unknown-activity": "That activity is not in the catalogue.",
+    "already-started": "Started sessions can't be cancelled or refunded — finish it when you can.",
+    "already-done": "Completed sessions can't be cancelled.",
+    "already-cancelled": "Already cancelled and refunded — it can never refund twice.",
+    "not-pending": "Only pending (not yet started) purchases can be cancelled.",
+    "not-active": "Start the session before completing it.",
+    "duplicate-activity": "An activity with that name already exists.",
+    "empty-name": "Give the activity a name first.",
+    "bad-price": "The price per 15 minutes must be at least 1 coin."
+};
+const ecoWhy = r => (r && ECO_WHY[r.why]) || ("Refused: " + ((r && r.why) || "unknown reason"));
+function renderMarketplace() {
+    const e = state.economy;
+    $("ecoMarket").innerHTML = `<div class="grid2">${e.activityCatalog.map(a => `<div class="card" style="margin:0">
+<div class="row" style="justify-content:space-between"><b>${esc(a.name)}</b><span class="pill">${esc(a.cat)}</span></div>
+<div class="row" style="justify-content:flex-start;gap:6px;margin:8px 0;flex-wrap:wrap">${ECO.DURATIONS.map(m => `<button type="button" class="action secondary" data-buy="${esc(a.id)}" data-mins="${m}" title="Buy ${m} minutes">${m}m · ${a.price15 * m / 15}🪙</button>`).join("")}</div>
+<div class="formgrid" style="grid-template-columns:1fr 1fr"><div><label class="muted small">coins / 15 min</label><input type="number" min="0" step="1" data-cat-price="${esc(a.id)}" value="${a.price15}"></div><div><label class="muted small">daily limit (min, blank = none)</label><input type="number" min="0" step="5" data-cat-limit="${esc(a.id)}" value="${a.limitDaily === null ? "" : a.limitDaily}"></div></div>
+<p class="muted small" style="margin-top:6px">Used today: ${ECO.dayUsage(e, a.id, today())} min${a.limitDaily ? " of " + a.limitDaily : ""}</p>
+</div>`).join("")}</div>
+<div class="row" style="justify-content:flex-start;margin-top:10px;gap:8px;flex-wrap:wrap">
+<input id="ecoNewAct" placeholder="New activity name" style="max-width:220px">
+<input id="ecoNewPrice" type="number" min="1" step="1" placeholder="coins/15min" style="max-width:120px">
+<button type="button" class="action" id="ecoAddAct">+ Add activity</button>
+<button type="button" class="action secondary" id="ecoResetCat">Reset catalogue to defaults</button>
+<label style="margin-left:auto"><input type="checkbox" style="width:auto" id="ecoRefundFlag" ${e.settings.refundPending ? "checked" : ""}> Cancel-before-start = full refund</label>
+</div>
+<p class="muted small">Productive extracurriculars (reading, engineering, research, drawing) start cheaper than low-priority discretionary time (gaming, browsing) — every price is yours to change.</p>`;
+    $("ecoMarket").querySelectorAll("[data-buy]").forEach(btn => btn.addEventListener("click", () => {
+        const r = ECO.buy(state.economy, btn.dataset.buy, Number(btn.dataset.mins));
+        if (!r.ok) { alert(ecoWhy(r)); return; }
+        if (!save("econ")) return;
+        renderEconomy();
+    }));
+    $("ecoMarket").querySelectorAll("[data-cat-price]").forEach(inp => inp.addEventListener("change", () => {
+        const r = ECO.setCatalogPrice(state.economy, inp.dataset.catPrice, Number(inp.value));
+        if (!r.ok) { alert(ecoWhy(r)); renderEconomy(); return; }
+        save("econ"); renderEconomy();
+    }));
+    $("ecoMarket").querySelectorAll("[data-cat-limit]").forEach(inp => inp.addEventListener("change", () => {
+        ECO.setCatalogLimit(state.economy, inp.dataset.catLimit, inp.value === "" ? null : Number(inp.value));
+        save("econ"); renderEconomy();
+    }));
+    $("ecoAddAct").addEventListener("click", () => {
+        const r = ECO.addActivity(state.economy, { name: $("ecoNewAct").value, price15: Number($("ecoNewPrice").value) || 3 });
+        if (!r.ok) { alert(ecoWhy(r)); return; }
+        save("econ"); renderEconomy();
+    });
+    $("ecoResetCat").addEventListener("click", () => {
+        if (!confirm("Reset all activity prices and limits to the defaults? Purchases already made keep their records.")) return;
+        ECO.resetCatalog(state.economy); save("econ"); renderEconomy();
+    });
+    $("ecoRefundFlag").addEventListener("change", () => { e.settings.refundPending = $("ecoRefundFlag").checked; save("econ"); });
+    const ps = e.purchasedTime.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 100);
+    const ST = { pending: "⏳ pending", active: "▶ active", done: "✔ done", cancelled: "✖ cancelled" };
+    $("ecoPurchases").innerHTML = ps.length ? `<table class="tbl"><thead><tr><th>Activity</th><th>Date</th><th>Minutes</th><th>Cost</th><th>Status</th><th></th></tr></thead><tbody>${ps.map(p => `<tr>
+<td>${esc(p.name || p.activityId)}</td><td>${esc(p.date || "")}</td><td>${p.mins}</td><td>${p.status === "cancelled" && p.refundTxId ? "<s>" + p.cost + "</s> refunded" : p.cost + " 🪙"}</td><td><span class="pill">${ST[p.status] || esc(p.status)}</span></td>
+<td style="white-space:nowrap">${p.status === "pending" ? `<button type="button" class="action" data-pt-start="${esc(p.id)}">Start</button> <button type="button" class="danger" data-pt-cancel="${esc(p.id)}">Cancel + refund</button>` : p.status === "active" ? `<button type="button" class="action" data-pt-done="${esc(p.id)}">Complete</button>` : ""}</td></tr>`).join("")}</tbody></table>` : '<div class="empty">Nothing purchased yet.</div>';
+    $("ecoPurchases").querySelectorAll("[data-pt-start]").forEach(b => b.addEventListener("click", () => { const r = ECO.startPurchase(state.economy, b.dataset.ptStart); if (!r.ok) alert(ecoWhy(r)); save("econ"); renderEconomy(); }));
+    $("ecoPurchases").querySelectorAll("[data-pt-done]").forEach(b => b.addEventListener("click", () => { const r = ECO.completePurchase(state.economy, b.dataset.ptDone); if (!r.ok) alert(ecoWhy(r)); save("econ"); renderEconomy(); }));
+    $("ecoPurchases").querySelectorAll("[data-pt-cancel]").forEach(b => b.addEventListener("click", () => {
+        if (!confirm("Cancel this purchase? It refunds in full and can never be refunded twice.")) return;
+        const r = ECO.cancelPurchase(state.economy, b.dataset.ptCancel);
+        if (!r.ok) alert(ecoWhy(r));
+        save("econ"); renderEconomy();
+    }));
+}
 function renderEconomy() {
     if (!window.ECO || !state.economy) return;
     const e = state.economy, w = e.wallet, st = e.settings;
@@ -5313,6 +5386,7 @@ function renderEconomy() {
         const amt = t.type === "spend" || t.type === "save" ? "−" + t.amount : (t.type === "adjust" ? (t.amount >= 0 ? "+" : "") + t.amount : "+" + t.amount);
         return `<tr><td>${esc(t.date || "")}</td><td>${esc(t.note || t.type)}</td><td><span class="pill">${kind}</span></td><td class="muted small">${esc(t.ref || "—")}</td><td style="text-align:right"><b>${amt}</b></td></tr>`;
     }).join("")}</tbody></table>` : '<div class="empty">No rewards yet — log study time or complete homework and your first coins appear here.</div>';
+    renderMarketplace();
 }
 function renderAll() {
     [ecoTick, renderEconomy, renderBatches, updateCountdowns, renderSummary, renderSyllabus, renderStudy, renderTasks, renderExtra, renderExams, renderExamSummary, renderTracking, renderInsights, renderAnalytics, renderSettings, renderToday, renderMarks, renderQuestions, renderFeynman, renderWorkout, renderDash, renderDream, renderLift, renderDeen, renderLib, renderBiz, renderFlash, renderMistakes, renderReport, renderHomework, renderHof, renderTmrw, renderGoal10, renderReadTimer, renderTrend, renderSubjTrend, renderMarkTrend, renderRdStats, renderHeat, renderPlan, renderQuiz, renderRem, renderSR, renderMovies, renderResearch, renderRuns, renderKarate, renderHobbyCat, renderWkSummary, renderBalance, hbRender, renderQuests, renderDayCover, renderSleep, renderDayCfg, renderDayAnalytics, renderAi, renderRevSched, renderPapers, renderReview, renderGoals, renderRewards, renderWotd, renderCommon, renderKGoals, renderChallenges, renderHealth, renderHealthAn, renderBk].forEach(safeRun);

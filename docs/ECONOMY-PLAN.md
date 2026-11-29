@@ -73,6 +73,21 @@ surgical hooks — `normalize()`, `mergeState()`, and later `renderAll()`/nav.
      extraLog minutes still count toward the opt-in hourly wage aggregate.
 4. **Marketplace** — catalogue, 15/30/60/120-min purchases, balances,
    start/complete/cancel with pending-only refunds, daily limits.
+   ✔ 80/80 (regression: smoke PASS, lab 55/55, lifequest 168/168 untouched).
+
+   **Stage 4 rules:** cost = `price15 × mins/15` (integer coins); spend and
+   refund tx ids are deterministic per purchase (`txb-<pid>` / `txr-<pid>`)
+   and `addTx` now refuses duplicate explicit ids — one purchase can only
+   ever produce one spend and one refund, even across device merges that
+   reunite a pending copy with a cancelled copy. Essentials are blocked at
+   catalogue-add AND at buy time (`ESSENTIAL_RE` incl. nap); a refused buy
+   leaves no trace. Daily limits are per activity per day in minutes;
+   cancelled purchases free the limit. Lifecycle pending → active → done;
+   only pending cancels (full refund when `settings.refundPending`);
+   started/completed/cancelled refusals explain themselves in the UI.
+   Prices/limits configurable per activity, custom activities addable,
+   catalogue resettable; price changes apply to future buys only —
+   purchase records keep the price actually paid.
 5. **Savings** — transfers both ways, goals with progress, history.
 6. **Absolute Investment** — nav tab with the exact label, manual +
    year-by-year entries, nominal / inflation / +4% scenarios kept separate,
