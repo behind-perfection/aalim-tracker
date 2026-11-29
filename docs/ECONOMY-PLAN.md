@@ -128,6 +128,33 @@ surgical hooks — `normalize()`, `mergeState()`, and later `renderAll()`/nav.
    The wallet cannot be touched from this page (13.10).
 7. **Dashboard & analytics** — Economy hub with Overview/Earn/Marketplace/
    Bank/Analytics tabs + a sixth tab reusing the Absolute Investment panel.
+   ✔ 162/162 (regression: smoke PASS, lab 55/55, lifequest 168/168 untouched).
+
+   **Stage 7 rules:** six internal tabs (exact labels: Overview, Earn,
+   Marketplace, Bank, Analytics, Absolute Investment). The Absolute
+   Investment panel is ONE renderer over ONE DOM node (`#aiPanel`),
+   reparented by `aiHome()` between the top-level page and the hub's sixth
+   tab — never duplicated (test 16.3 asserts a single `#aiTotals` instance
+   in both homes). Analytics (`ECO.analytics`) derives everything from the
+   ledger, purchase records and catalogue: 14-day zero-filled earnings,
+   weekly/monthly buckets, category/activity spending (cancelled =
+   refunded, excluded from net), weekly savings trend, purchased-vs-used
+   time, popular activities, earnings-vs-spending. Missing data renders as
+   zeros or an honest empty state — never invented; date-less txs fall back
+   to their timestamp, undatable txs are never placed in a period.
+   `ECO.reportJSON` exports wallet/savings/settings/catalogue/analytics/
+   ledger and NEVER the private wellbeing records (pinned by 15.7, 16.7).
+
+   **Private digital wellbeing (optional):** `state.economy.wellbeing`
+   (enabled flag + screenGoals/habitLog/focusLog/milestones, all unioned by
+   id on merge; enabling wins so a merge never silently switches it off).
+   Pure records — every op is coin-free and tx-free (15.7b); positive
+   framing only ("days counted", never days missed; no scoring, nothing to
+   lose by skipping a day); no details required — labels are whatever the
+   user types or nothing. Excluded from analytics, reports and the ordinary
+   transaction views; lives in the user's own backup like the rest of their
+   data. Copy is scanned by test 16.7 for guilt vocabulary
+   (fine/penalt/debt/owe/streak/ashamed) and must stay clean.
 8. **Backup/sync/offline** — verify export/import/sync carry the economy
    (structurally already true; pinned by tests), sw asset list.
 9. **Regression** — full suites + LIFEQUEST-untouched proof.

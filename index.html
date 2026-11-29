@@ -119,6 +119,13 @@ body.fs-open{overflow:hidden}
 .frame .hi{font-size:30px;line-height:1.1;margin-bottom:4px}.frame .muted{color:#7a6410}.frame.locked{filter:grayscale(1);opacity:.55}
 [data-theme=dark] .frame{background:linear-gradient(#2c2711,#211d0b);color:#f5e6a8;border-color:#a8861f;box-shadow:inset 0 0 0 3px #17140a,0 2px 8px rgba(0,0,0,.4)}[data-theme=dark] .frame .muted{color:#cdb96a}
 .hofToast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:1200;background:#1f2937;color:#fff;padding:10px 16px;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.3);max-width:90vw;font-size:14px}
+
+/* Economy hub tabs */
+.ecoTabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px}
+.ecoTabs button{padding:8px 14px;border-radius:10px;border:1px solid var(--border);background:transparent;color:var(--muted);cursor:pointer;font:inherit;font-size:13px}
+.ecoTabs button[aria-selected="true"]{background:#4f7cff;color:#fff;border-color:transparent;font-weight:600}
+.ecoPane{display:none}
+.ecoPane.active{display:block}
 </style>
 <!-- lifequest.css is injected by lq-boot.js only when the game is first opened -->
 </head>
@@ -434,16 +441,38 @@ body.fs-open{overflow:hidden}
 </section>
 
 <section id="economy" class="page">
-<div class="grid2"><div class="card"><h2>💰 Wallet</h2><div id="ecoWallet"></div></div><div class="card"><h2>🏦 Savings</h2><div id="ecoSavings"></div></div></div>
-<div class="card"><h2>🎯 Savings goals</h2><p class="muted">Saving is always your choice — nothing is deducted automatically, nothing is mandatory and nothing expires. Deleting a goal never destroys the coins saved toward it; they simply become unallocated savings.</p><div id="ecoGoals"></div></div>
-<div class="card"><h2>📜 Savings history</h2><div id="ecoSavHistory"></div></div>
-<div class="card"><h2>🛒 Time Marketplace</h2><p class="muted">Buy discretionary time with coins. Prices are relative priorities you control — never a measure of worth. Essentials (sleep, meals, prayer, rest, breaks) are free always and can never appear here. Purchases of 15 / 30 / 60 / 120 minutes; cancel before starting for a full refund.</p><div id="ecoMarket"></div></div>
-<div class="card"><h2>⏱️ Purchased time</h2><div id="ecoPurchases"></div></div>
+<div class="ecoTabs" id="ecoTabs" role="tablist" aria-label="Economy sections"></div>
+<div id="ecoPane-overview" class="ecoPane active">
+<div class="grid2"><div class="card"><h2>💰 Wallet</h2><div id="ecoWallet"></div></div><div class="card"><h2>📌 At a glance</h2><div id="ecoOvRemain"></div></div></div>
+<div class="grid2"><div class="card"><h2>🧾 Recent transactions</h2><div id="ecoOvRecent"></div></div><div class="card"><h2>🎯 Savings goals</h2><div id="ecoOvGoals"></div></div></div>
+<div class="card"><details id="ecoWellbeing"><summary><b>🔒 Private digital wellbeing</b> <span class="muted small">optional · never affects coins · never in analytics or exports</span></summary><div id="ecoWellbeingBox" style="margin-top:10px"></div></details></div>
+</div>
+<div id="ecoPane-earn" class="ecoPane">
+<div class="card"><h2>📈 Earnings summary</h2><div id="ecoEarnSum"></div></div>
 <div class="card"><h2>⚙️ Earning settings</h2><p class="muted">Fictional coins only — nothing here touches real money. Wages are proportional to logged minutes, capped per day, and every reward is paid exactly once per record. Editing or reopening a completed item never pays twice, and nothing is ever deducted for inactivity.</p><div id="ecoSettings"></div></div>
 <div class="card"><h2>🧾 Reward history</h2><p class="muted">Activity, date, amount, reward type and the source record for every coin earned. Corrections appear as separate audited adjustments — history is never rewritten.</p><div id="ecoHistory"></div></div>
+</div>
+<div id="ecoPane-market" class="ecoPane">
+<div class="card"><h2>🛒 Time Marketplace</h2><p class="muted">Buy discretionary time with coins. Prices are relative priorities you control — never a measure of worth. Essentials (sleep, meals, prayer, rest, breaks) are free always and can never appear here. Purchases of 15 / 30 / 60 / 120 minutes; cancel before starting for a full refund.</p><div id="ecoMarket"></div></div>
+<div class="card"><h2>⏱️ Purchased time</h2><div id="ecoPurchases"></div></div>
+</div>
+<div id="ecoPane-bank" class="ecoPane">
+<div class="card"><h2>🏦 Savings</h2><div id="ecoSavings"></div></div>
+<div class="card"><h2>🎯 Savings goals</h2><p class="muted">Saving is always your choice — nothing is deducted automatically, nothing is mandatory and nothing expires. Deleting a goal never destroys the coins saved toward it; they simply become unallocated savings.</p><div id="ecoGoals"></div></div>
+<div class="card"><h2>📜 Savings history</h2><div id="ecoSavHistory"></div></div>
+</div>
+<div id="ecoPane-analytics" class="ecoPane">
+<div class="card"><h2>📈 Earnings — daily / weekly / monthly</h2><p class="muted">Derived entirely from the ledger. Days without activity show as zero — nothing is estimated or invented.</p><div id="ecoAnEarn"></div></div>
+<div class="grid2"><div class="card"><h2>⚖️ Earnings vs spending</h2><div id="ecoAnES"></div></div><div class="card"><h2>🏦 Savings trend</h2><div id="ecoAnSav"></div></div></div>
+<div class="card"><h2>🛒 Spending by category &amp; activity</h2><div id="ecoAnSpend"></div></div>
+<div class="grid2"><div class="card"><h2>⏱️ Purchased vs used time</h2><div id="ecoAnTime"></div></div><div class="card"><h2>⭐ Popular activities</h2><div id="ecoAnPop"></div></div></div>
+<div class="card"><h2>📤 Export report</h2><p class="muted">A plain JSON report of your economy: wallet, savings, settings, catalogue, analytics and the full ledger. Private wellbeing records are never part of it. Everything is generated on this device — nothing is uploaded anywhere.</p><div id="ecoAnExport"></div></div>
+</div>
+<div id="ecoPane-ai" class="ecoPane"></div>
 </section>
 
 <section id="absinvest" class="page">
+<div id="aiPanel">
 <div class="card"><h2>Absolute Investment</h2><p class="muted" style="text-transform:none;font-size:13px">This page records <b>estimated family expenditure</b> over the years — what was spent on the essentials of life and growth. It is <b>not debt</b>, <b>not a repayment obligation</b>, and <b>not a measure of anyone's worth</b>. Nothing here can deduct coins, fine, or expire. Figures are kept in the units you record them; no currency is implied.</p><div id="aiTotals"></div></div>
 <div class="card"><h2>📐 Rates &amp; assumptions</h2><div id="aiRates"></div><div id="aiAssump" style="margin-top:10px"></div></div>
 <div class="card"><h2>➕ Add an entry</h2><div id="aiForm"></div></div>
@@ -451,6 +480,7 @@ body.fs-open{overflow:hidden}
 <div class="grid2"><div class="card"><h2>📅 Year-by-year</h2><div id="aiYears"></div></div><div class="card"><h2>🗂️ By category</h2><div id="aiCats"></div></div></div>
 <div class="card"><h2>📊 Chart</h2><p class="muted">Nominal, inflation-adjusted and hypothetical-growth totals per year — three separate scenarios, never summed together.</p><div id="aiChart"></div></div>
 <div class="card"><h2>💾 Calculation snapshots</h2><div id="aiSnaps"></div></div>
+</div>
 </section>
 
 <section id="settings" class="page">
@@ -5397,6 +5427,9 @@ const ECO_WHY = {
     "bad-amount": "The amount must be at least 1.",
     "bad-year": "Enter a year between 1900 and 2200.",
     "bad-rate": "The rate must be a number of percent, 0 or more — or left blank for 'not provided'.",
+    "bad-limit": "The boundary needs a number of minutes (1 or more).",
+    "bad-mins": "Enter the recovery minutes (1 or more).",
+    "empty-title": "Give the milestone a title first.",
     "bad-target": "The target must be at least 1 coin.",
     "not-found": "That record no longer exists.",
     "empty-name": "Give the activity a name first.",
@@ -5458,11 +5491,72 @@ function renderMarketplace() {
         save("econ"); renderEconomy();
     }));
 }
+let ecoTab = "overview";
+const ECO_TABS = [["overview", "Overview"], ["earn", "Earn"], ["market", "Marketplace"], ["bank", "Bank"], ["analytics", "Analytics"], ["ai", "Absolute Investment"]];
+function renderEcoTabs() {
+    $("ecoTabs").innerHTML = ECO_TABS.map(([t, label]) => `<button type="button" role="tab" data-ecotab="${t}" aria-selected="${ecoTab === t}">${label}</button>`).join("");
+    $("ecoTabs").querySelectorAll("[data-ecotab]").forEach(b => b.addEventListener("click", () => switchEcoTab(b.dataset.ecotab)));
+}
+/* The Absolute Investment panel is ONE renderer over ONE DOM node: aiHome()
+   parks #aiPanel in the top-level page or in the hub's sixth tab — never
+   duplicated, never re-implemented. */
+function aiHome() {
+    const p = $("aiPanel");
+    if (!p) return;
+    const econActive = $("economy") && $("economy").classList.contains("active");
+    const host = (econActive && ecoTab === "ai") ? $("ecoPane-ai") : $("absinvest");
+    if (host && p.parentElement !== host) host.appendChild(p);
+}
+function switchEcoTab(t) {
+    ecoTab = t;
+    renderEcoTabs();
+    document.querySelectorAll(".ecoPane").forEach(p => p.classList.toggle("active", p.id === "ecoPane-" + t));
+    aiHome();
+    if (t === "ai") safeRun(renderAbsInvest);
+}
 function renderEconomy() {
     if (!window.ECO || !state.economy) return;
+    renderEcoTabs();
+    document.querySelectorAll(".ecoPane").forEach(p => p.classList.toggle("active", p.id === "ecoPane-" + ecoTab));
+    safeRun(renderEcoOverview);
+    safeRun(renderEcoEarn);
+    safeRun(renderMarketplace);
+    safeRun(renderSavings);
+    safeRun(renderEcoAnalytics);
+    safeRun(renderWellbeing);
+    aiHome();
+    if (ecoTab === "ai") safeRun(renderAbsInvest);
+}
+function renderEcoOverview() {
     const e = state.economy, w = e.wallet, st = e.settings;
     $("ecoWallet").innerHTML = `<div class="statline"><div class="stat"><strong>${w.balance}</strong><span class="muted">coins available</span></div><div class="stat"><strong>${w.totalEarned}</strong><span class="muted">total earned</span></div><div class="stat"><strong>${w.totalSpent}</strong><span class="muted">total spent</span></div></div><p class="muted small">Wage policy: earning started <b>${esc(st.wageStartDate || "today")}</b> — history before that date is not auto-paid. Daily wage cap: <b>${st.dailyCap}</b> coins (bonuses are not capped). No fines, no debt, no inactivity penalties — ever.</p>`;
-    renderSavings();
+    const t = ECO.analytics(e).time;
+    $("ecoOvRemain").innerHTML = `<div class="statline"><div class="stat"><strong>${t.remainingMins}</strong><span class="muted">purchased minutes left</span></div><div class="stat"><strong>${t.doneMins}</strong><span class="muted">minutes used</span></div><div class="stat"><strong>${e.transactions.length}</strong><span class="muted">ledger entries</span></div></div><p class="muted small">Remaining = pending + active purchases. Purchases cancelled before starting were refunded in full and are not counted here.</p><div class="row" style="justify-content:flex-start;gap:8px"><button type="button" class="action secondary" data-ecogo="earn">Earn</button><button type="button" class="action secondary" data-ecogo="market">Marketplace</button><button type="button" class="action secondary" data-ecogo="bank">Bank</button><button type="button" class="action secondary" data-ecogo="analytics">Analytics</button></div>`;
+    $("ecoOvRemain").querySelectorAll("[data-ecogo]").forEach(b => b.addEventListener("click", () => switchEcoTab(b.dataset.ecogo)));
+    const recent = e.transactions.slice().sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 10);
+    $("ecoOvRecent").innerHTML = recent.length ? `<table class="tbl"><thead><tr><th>Date</th><th>Activity</th><th>Type</th><th style="text-align:right">Amount</th></tr></thead><tbody>${recent.map(x => {
+        const amt = x.type === "spend" || x.type === "save" ? "−" + x.amount : (x.type === "adjust" ? (x.amount >= 0 ? "+" : "") + x.amount : "+" + x.amount);
+        return `<tr><td>${esc(x.date || "")}</td><td>${esc(x.note || x.type)}</td><td><span class="pill">${esc(x.type)}</span></td><td style="text-align:right"><b>${amt}</b></td></tr>`;
+    }).join("")}</tbody></table>` : '<div class="empty">No transactions yet — earn your first coins from the Earn tab.</div>';
+    const goals = e.savings.goals;
+    $("ecoOvGoals").innerHTML = `<div class="statline"><div class="stat"><strong>${e.savings.balance}</strong><span class="muted">total saved</span></div><div class="stat"><strong>${goals.length}</strong><span class="muted">goals</span></div></div>` +
+        (goals.length ? goals.slice(0, 5).map(g => {
+            const v = ECO.goalView(e, g);
+            return `<div class="row" style="gap:8px;margin:6px 0"><span style="min-width:110px" class="small">${esc(v.name)}</span><div style="flex:1;height:12px;background:rgba(127,127,127,.12);border-radius:6px;overflow:hidden"><div style="width:${v.pct}%;height:100%;background:#27a06b"></div></div><span class="muted small">${v.saved}/${v.target} · ${v.pct}%</span></div>`;
+        }).join("") : '<div class="empty">No goals — savings works fine without any.</div>');
+}
+function renderEcoEarn() {
+    const e = state.economy, st = e.settings;
+    const bySrc = {};
+    e.transactions.forEach(x => {
+        if (x.type !== "earn") return;
+        const k = x.source || "other";
+        const b = bySrc[k] || (bySrc[k] = { n: 0, amt: 0 });
+        b.n++; b.amt += x.amount;
+    });
+    const week = ECO.analytics(e).earnByDay.slice(-7).reduce((n, d) => n + d.earned, 0);
+    $("ecoEarnSum").innerHTML = `<div class="statline"><div class="stat"><strong>${e.wallet.totalEarned}</strong><span class="muted">total earned</span></div><div class="stat"><strong>${week}</strong><span class="muted">earned · last 7 days</span></div><div class="stat"><strong>${e.rewardClaims.length}</strong><span class="muted">rewards claimed (each once)</span></div></div>` +
+        (Object.keys(bySrc).length ? `<table class="tbl" style="margin-top:8px"><thead><tr><th>Source</th><th style="text-align:right">Payments</th><th style="text-align:right">Coins</th></tr></thead><tbody>${Object.keys(bySrc).sort((a, b) => bySrc[b].amt - bySrc[a].amt).map(k => `<tr><td>${esc(k)}</td><td style="text-align:right">${bySrc[k].n}</td><td style="text-align:right"><b>${bySrc[k].amt}</b></td></tr>`).join("")}</tbody></table>` : '<div class="empty">No earnings yet — log study time or complete homework and rewards appear here automatically, once each.</div>');
     const b = st.bonuses;
     $("ecoSettings").innerHTML = `<div class="formgrid">
 <div><label class="muted small">Study wage (coins / hour)</label><input type="number" min="0" step="1" data-eco="wagePerHour" value="${st.wagePerHour}"></div>
@@ -5491,7 +5585,101 @@ function renderEconomy() {
         const amt = t.type === "spend" || t.type === "save" ? "−" + t.amount : (t.type === "adjust" ? (t.amount >= 0 ? "+" : "") + t.amount : "+" + t.amount);
         return `<tr><td>${esc(t.date || "")}</td><td>${esc(t.note || t.type)}</td><td><span class="pill">${kind}</span></td><td class="muted small">${esc(t.ref || "—")}</td><td style="text-align:right"><b>${amt}</b></td></tr>`;
     }).join("")}</tbody></table>` : '<div class="empty">No rewards yet — log study time or complete homework and your first coins appear here.</div>';
-    renderMarketplace();
+}
+function ecoBarsSVG(pairs, color, h) {
+    h = h || 150;
+    const W = 640, pad = 20;
+    const max = Math.max(1, ...pairs.map(p => p.v));
+    const bw = pairs.length ? Math.min(44, (W - pad * 2) / pairs.length) : 0;
+    return `<svg viewBox="0 0 ${W} ${h}" style="width:100%;max-width:${W}px" role="img" aria-label="bar chart">${pairs.map((p2, i) => {
+        const bh = Math.max(0, (p2.v / max) * (h - pad * 2 - 14));
+        return `<rect x="${(pad + i * bw).toFixed(1)}" y="${(h - pad - bh).toFixed(1)}" width="${(bw * 0.7).toFixed(1)}" height="${bh.toFixed(1)}" fill="${color}" opacity="0.85"><title>${esc(p2.k)}: ${p2.v}</title></rect><text x="${(pad + i * bw + bw * 0.35).toFixed(1)}" y="${h - 6}" font-size="9" text-anchor="middle" fill="currentColor" opacity="0.6">${esc(p2.k)}</text>`;
+    }).join("")}</svg>`;
+}
+function renderEcoAnalytics() {
+    const e = state.economy, a = ECO.analytics(e);
+    const EMPTY = '<div class="empty">No data yet — nothing is invented; figures appear as you earn and spend.</div>';
+    const perTable = (rows, label) => rows.length ? `<table class="tbl" style="margin-top:8px"><thead><tr><th>${label}</th><th style="text-align:right">Earned</th><th style="text-align:right">Spent</th><th style="text-align:right">Saved</th></tr></thead><tbody>${rows.map(r => `<tr><td>${esc(r.key)}</td><td style="text-align:right">${r.earned}</td><td style="text-align:right">${r.spent}</td><td style="text-align:right">${r.saved}</td></tr>`).join("")}</tbody></table>` : "";
+    $("ecoAnEarn").innerHTML = (e.transactions.length ? ecoBarsSVG(a.earnByDay.map(d => ({ k: d.key.slice(5), v: d.earned })), "#27a06b") : EMPTY) +
+        perTable(a.earnByWeek, "Week starting") + perTable(a.earnByMonth, "Month");
+    const es = a.earnVsSpend;
+    $("ecoAnES").innerHTML = `<div class="statline"><div class="stat"><strong>${es.totalEarned}</strong><span class="muted">earned (all time)</span></div><div class="stat"><strong>${es.totalSpent}</strong><span class="muted">spent (net of refunds)</span></div><div class="stat"><strong>${es.net}</strong><span class="muted">net</span></div></div><div class="statline" style="margin-top:6px"><div class="stat"><strong>${es.last30.earned}</strong><span class="muted">earned · 30 days</span></div><div class="stat"><strong>${es.last30.spent}</strong><span class="muted">spent · 30 days</span></div></div>` +
+        (es.totalEarned + es.totalSpent ? ecoBarsSVG([{ k: "earned", v: es.totalEarned }, { k: "spent", v: es.totalSpent }], "#4f7cff", 110) : "");
+    $("ecoAnSav").innerHTML = (a.savingsTrend.length ? `<p class="muted small">Savings balance at the end of each recorded week:</p>` +
+        `<svg viewBox="0 0 640 150" style="width:100%;max-width:640px" role="img" aria-label="savings trend">${(() => {
+            const pts = a.savingsTrend, max = Math.max(1, ...pts.map(x => x.balance));
+            const xy = pts.map((x, i) => [20 + i * (600 / Math.max(1, pts.length - 1 || 1)), 130 - (x.balance / max) * 100]);
+            return `<polyline points="${xy.map(q => q.map(n => n.toFixed(1)).join(",")).join(" ")}" fill="none" stroke="#27a06b" stroke-width="2"/>` +
+                xy.map((q, i) => `<circle cx="${q[0].toFixed(1)}" cy="${q[1].toFixed(1)}" r="3" fill="#27a06b"><title>${esc(pts[i].week)}: ${pts[i].balance}</title></circle>`).join("");
+        })()}</svg>` : EMPTY) + `<p class="muted small" style="margin-top:6px">Current savings: <b>${e.savings.balance}</b> coins.</p>`;
+    $("ecoAnSpend").innerHTML = a.spendByCategory.length ? `<table class="tbl"><thead><tr><th>Category</th><th style="text-align:right">Purchases</th><th style="text-align:right">Net coins</th><th style="text-align:right">Refunded</th></tr></thead><tbody>${a.spendByCategory.sort((x, y) => y.net - x.net).map(c => `<tr><td>${esc(c.cat)}</td><td style="text-align:right">${c.count}</td><td style="text-align:right"><b>${c.net}</b></td><td style="text-align:right" class="muted">${c.refunded}</td></tr>`).join("")}</tbody></table>` +
+        `<table class="tbl" style="margin-top:10px"><thead><tr><th>Activity</th><th style="text-align:right">Buys</th><th style="text-align:right">Minutes</th><th style="text-align:right">Net coins</th></tr></thead><tbody>${a.spendByActivity.sort((x, y) => y.net - x.net).map(x => `<tr><td>${esc(x.name)}</td><td style="text-align:right">${x.count}</td><td style="text-align:right">${x.mins}</td><td style="text-align:right"><b>${x.net}</b></td></tr>`).join("")}</tbody></table>` : EMPTY;
+    const tt = a.time;
+    $("ecoAnTime").innerHTML = tt.purchases ? `<div class="statline"><div class="stat"><strong>${tt.remainingMins}</strong><span class="muted">remaining (pending + active)</span></div><div class="stat"><strong>${tt.doneMins}</strong><span class="muted">used (completed)</span></div><div class="stat"><strong>${tt.cancelledMins}</strong><span class="muted">refunded (cancelled)</span></div><div class="stat"><strong>${tt.purchases}</strong><span class="muted">purchases</span></div></div>` : EMPTY;
+    $("ecoAnPop").innerHTML = a.popularActivities.length ? `<table class="tbl"><thead><tr><th>Activity</th><th style="text-align:right">Minutes</th><th style="text-align:right">Buys</th></tr></thead><tbody>${a.popularActivities.slice(0, 6).map(x => `<tr><td>${esc(x.name)}</td><td style="text-align:right">${x.mins}</td><td style="text-align:right">${x.count}</td></tr>`).join("")}</tbody></table>` : EMPTY;
+    $("ecoAnExport").innerHTML = `<div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><button type="button" class="action" id="ecoExpJson">⬇ Download JSON report</button><button type="button" class="action secondary" id="ecoExpCopy">📋 Copy JSON to clipboard</button></div>`;
+    const doExport = () => ECO.reportJSON(state.economy);
+    $("ecoExpJson").addEventListener("click", () => {
+        try {
+            const url = URL.createObjectURL(new Blob([doExport()], { type: "application/json" }));
+            const link = document.createElement("a");
+            link.href = url; link.download = "economy-report-" + today() + ".json";
+            document.body.appendChild(link); link.click(); link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 4000);
+        } catch (err) { alert("This browser blocked the download — try the copy button instead."); }
+    });
+    $("ecoExpCopy").addEventListener("click", () => {
+        const txt = doExport();
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(() => alert("Report copied."), () => prompt("Copy the report:", txt));
+        else prompt("Copy the report:", txt);
+    });
+}
+function renderWellbeing() {
+    const e = state.economy, wb = e.wellbeing;
+    const box = $("ecoWellbeingBox");
+    if (!wb.enabled) {
+        box.innerHTML = `<p class="muted small">An optional, private space for screen-boundary goals, habit notes, focus recovery and positive milestones. It never touches your coins — nothing is ever deducted, nothing expires and nothing is judged — and it is never included in analytics or exported reports. Nothing has to be disclosed: write only what you choose, or nothing at all.</p><button type="button" class="action secondary" id="wbEnable">Enable the private wellbeing section</button>`;
+        $("wbEnable").addEventListener("click", () => { wb.enabled = true; save("econ"); renderWellbeing(); });
+        return;
+    }
+    const sum = ECO.wbSummary(e);
+    box.innerHTML = `<div class="statline"><div class="stat"><strong>${sum.daysCounted}</strong><span class="muted">days counted</span></div><div class="stat"><strong>${sum.habits}</strong><span class="muted">habit notes</span></div><div class="stat"><strong>${sum.focusMinutes}</strong><span class="muted">focus-recovery minutes</span></div><div class="stat"><strong>${sum.milestones}</strong><span class="muted">milestones</span></div></div>
+<p class="muted small">Everything here is private, optional and positively framed. Skipping a day costs nothing and loses nothing — there is no scoring and no coin effect. Records are kept on this device and in your own backups only.</p>
+<h3 style="margin:12px 0 6px">📵 Screen-boundary goals</h3>
+${wb.screenGoals.length ? wb.screenGoals.map(g => `<div class="row"><span>${esc(g.name)} <span class="muted small">· ${g.limitMins} min/day boundary</span></span><button type="button" class="danger" data-wbdel="screenGoals:${esc(g.id)}">Remove</button></div>`).join("") : '<p class="muted small">No boundaries set — none at all is a perfectly good choice.</p>'}
+<div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><input id="wbSgName" placeholder="Boundary name (e.g. Phone after 9pm)" style="max-width:240px"><input id="wbSgLimit" type="number" min="1" step="5" placeholder="minutes" style="max-width:110px"><button type="button" class="action secondary" id="wbSgAdd">+ Add boundary</button></div>
+<h3 style="margin:14px 0 6px">🌱 Habit notes (optional — one word, or nothing at all)</h3>
+${wb.habitLog.length ? `<table class="tbl"><tbody>${wb.habitLog.slice(-15).reverse().map(h => `<tr><td>${esc(h.date)}</td><td>${esc(h.tag || "—")}</td><td class="muted small">${esc(h.note || "")}</td><td><button type="button" class="danger" data-wbdel="habitLog:${esc(h.id)}">Delete</button></td></tr>`).join("")}</tbody></table>` : '<p class="muted small">Nothing logged. You can note a day with a single word, or not at all.</p>'}
+<div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><input id="wbHabitDate" type="date" value="${today()}"><input id="wbHabitTag" placeholder="e.g. screen-free evening (or leave blank)" style="max-width:260px"><button type="button" class="action secondary" id="wbHabitAdd">+ Note a day</button></div>
+<h3 style="margin:14px 0 6px">🧘 Focus recovery</h3>
+${wb.focusLog.length ? `<table class="tbl"><tbody>${wb.focusLog.slice(-10).reverse().map(f => `<tr><td>${esc(f.date)}</td><td>${f.mins} min</td><td class="muted small">${esc(f.note || "")}</td><td><button type="button" class="danger" data-wbdel="focusLog:${esc(f.id)}">Delete</button></td></tr>`).join("")}</tbody></table>` : '<p class="muted small">Recovery minutes you choose to record — a walk, rest, anything that helped.</p>'}
+<div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><input id="wbFocusMins" type="number" min="1" step="5" placeholder="minutes" style="max-width:110px"><button type="button" class="action secondary" id="wbFocusAdd">+ Log recovery</button></div>
+<h3 style="margin:14px 0 6px">🏅 Positive milestones</h3>
+${wb.milestones.length ? wb.milestones.slice().reverse().map(m => `<div class="row"><span>${esc(m.date)} · <b>${esc(m.title)}</b></span><button type="button" class="danger" data-wbdel="milestones:${esc(m.id)}">Delete</button></div>`).join("") : '<p class="muted small">Milestones are whatever you decide deserves marking.</p>'}
+<div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><input id="wbMsTitle" placeholder="e.g. A calm week" style="max-width:260px"><button type="button" class="action secondary" id="wbMsAdd">+ Mark a milestone</button></div>
+<div class="row" style="justify-content:flex-start;margin-top:14px"><button type="button" class="action secondary" id="wbDisable">Hide this section (records are kept)</button></div>`;
+    const wbSave = () => { if (save("econ")) renderWellbeing(); };
+    $("wbSgAdd").addEventListener("click", () => {
+        const r = ECO.wbAddScreenGoal(e, { name: $("wbSgName").value, limitMins: Number($("wbSgLimit").value) });
+        if (!r.ok) { alert(ecoWhy(r)); return; }
+        $("wbSgName").value = ""; $("wbSgLimit").value = ""; wbSave();
+    });
+    $("wbHabitAdd").addEventListener("click", () => { ECO.wbLogHabit(e, { date: $("wbHabitDate").value || today(), tag: $("wbHabitTag").value }); $("wbHabitTag").value = ""; wbSave(); });
+    $("wbFocusAdd").addEventListener("click", () => {
+        const r = ECO.wbLogFocus(e, { mins: Number($("wbFocusMins").value) });
+        if (!r.ok) { alert(ecoWhy(r)); return; }
+        $("wbFocusMins").value = ""; wbSave();
+    });
+    $("wbMsAdd").addEventListener("click", () => {
+        const r = ECO.wbAddMilestone(e, { title: $("wbMsTitle").value });
+        if (!r.ok) { alert(ecoWhy(r)); return; }
+        $("wbMsTitle").value = ""; wbSave();
+    });
+    $("wbDisable").addEventListener("click", () => { wb.enabled = false; wbSave(); });
+    box.querySelectorAll("[data-wbdel]").forEach(b => b.addEventListener("click", () => {
+        const [list, id2] = b.dataset.wbdel.split(":");
+        ECO.wbDelete(e, list, id2); wbSave();
+    }));
 }
 /* ------------------------------------------- Absolute Investment (Stage 6)
    Pure view over ECO.aiCompute — every number shown is derived from the
@@ -5501,6 +5689,7 @@ const aiFmt = n => n === null || n === undefined ? "—" : Math.round(n).toLocal
 const aiFmt2 = n => n === null || n === undefined ? "—" : n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 function renderAbsInvest() {
     if (!window.ECO || !state.economy) return;
+    aiHome();
     const e = state.economy, ai = e.absoluteInvestment;
     const c = ECO.aiCompute(e);
     const T = c.totals;

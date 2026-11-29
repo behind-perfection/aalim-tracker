@@ -565,6 +565,133 @@ function memoryStorage(window) {
   })());
 }
 
+/* --------------------- 15. Stage 7: analytics, reports, wellbeing (unit) */
+{
+  const T = "2026-11-29";                                    /* fixed "today" for every window */
+  const seeded = () => { const e = ECO.normalize({}); e.settings.wageStartDate = "2026-01-01"; e.settings.bonusBaselineDone = true; return e; };
+
+  { /* 15.1 earnings periods */
+    const e = seeded();
+    ECO.earn(e, 40, { date: T, source: "study", ref: "a1" });
+    ECO.earn(e, 20, { date: "2026-11-22", source: "study", ref: "a2" });
+    ECO.earn(e, 15, { date: "2026-10-05", source: "homework", ref: "a3" });
+    ECO.spend(e, 8, { date: T, source: "market", ref: "s1" });
+    ECO.refund(e, 8, { date: T, source: "market", ref: "r1" });
+    const a = ECO.analytics(e, { today: T });
+    ok("15.1 daily window is 14 zero-filled days ending today, weekly 8, monthly 6",
+      a.earnByDay.length === 14 && a.earnByDay[13].key === T && a.earnByWeek.length <= 8 && a.earnByMonth.length <= 6);
+    ok("15.1b per-day figures follow the ledger (refunds net spending)",
+      a.earnByDay[13].earned === 40 && a.earnByDay[13].spent === 0 &&
+      a.earnByDay.find(d => d.key === "2026-11-22").earned === 20 &&
+      a.earnByMonth.find(m => m.key === "2026-10").earned === 15);
+    ok("15.1c headline totals equal the wallet's derived totals",
+      a.earnVsSpend.totalEarned === e.wallet.totalEarned && a.earnVsSpend.totalSpent === e.wallet.totalSpent &&
+      a.earnVsSpend.totalEarned === 75 && a.earnVsSpend.totalSpent === 0);
+  }
+  { /* 15.2 category & activity spending */
+    const e = seeded();
+    ECO.earn(e, 500, { date: T, ref: "seed" });
+    ECO.buy(e, "gaming", 30, { date: T });                    /* 8 net */
+    ECO.buy(e, "reading", 60, { date: T });                   /* 4 net */
+    const c = ECO.buy(e, "chess", 15, { date: T });           /* 2, then refunded */
+    ECO.cancelPurchase(e, c.purchase.id);
+    const a = ECO.analytics(e, { today: T });
+    const play = a.spendByCategory.find(x => x.cat === "play"), mind = a.spendByCategory.find(x => x.cat === "mind");
+    ok("15.2 spending groups by catalogue category; cancelled purchases are refunded, not net spending",
+      play.net === 8 && play.refunded === 0 && mind.net === 4 && mind.refunded === 2 &&   /* chess is a mind activity */
+      a.spendByActivity.find(x => x.activityId === "chess").net === 0 &&
+      a.spendByActivity.find(x => x.activityId === "chess").refunded === 2);
+  }
+  { /* 15.3 savings trend */
+    const e = seeded();
+    ECO.earn(e, 500, { date: T, ref: "seed" });
+    ECO.toSavings(e, 30, { date: "2026-11-10", source: "savings" });
+    ECO.toSavings(e, 20, { date: "2026-11-11", source: "savings" });   /* same week */
+    ECO.fromSavings(e, 10, { date: "2026-11-20", source: "savings" });
+    const tr = ECO.analytics(e, { today: T }).savingsTrend;
+    ok("15.3 savings trend is a weekly running balance (same week merges, withdrawals subtract)",
+      tr.length === 2 && tr[0].balance === 50 && tr[1].balance === 40 && tr[1].balance === e.savings.balance);
+  }
+  { /* 15.4 purchased vs used time */
+    const e = seeded();
+    ECO.earn(e, 900, { date: T, ref: "seed" });
+    const p1 = ECO.buy(e, "reading", 60, { date: T }).purchase;         /* pending */
+    const p2 = ECO.buy(e, "gaming", 30, { date: T }).purchase;
+    ECO.startPurchase(e, p2.id);                                        /* active */
+    const p3 = ECO.buy(e, "chess", 120, { date: T }).purchase;
+    ECO.startPurchase(e, p3.id); ECO.completePurchase(e, p3.id);        /* done */
+    const p4 = ECO.buy(e, "drawing", 15, { date: T }).purchase;
+    ECO.cancelPurchase(e, p4.id);                                       /* cancelled */
+    const t = ECO.analytics(e, { today: T }).time;
+    ok("15.4 time stats: remaining = pending + active; used = done; refunded = cancelled",
+      t.pendingMins === 60 && t.activeMins === 30 && t.remainingMins === 90 && t.doneMins === 120 && t.cancelledMins === 15 && t.purchases === 4);
+    const pop = ECO.analytics(e, { today: T }).popularActivities;
+    ok("15.5 popular activities sort by minutes then count", pop[0].activityId === "chess" && pop[0].mins === 120);
+  }
+  { /* 15.6 never invent data */
+    const e = ECO.normalize({});
+    const a = ECO.analytics(e, { today: T });
+    ok("15.6 an empty economy yields honest zeros and empties — no invented figures",
+      a.earnByDay.every(d => d.earned === 0 && d.spent === 0) && a.spendByCategory.length === 0 &&
+      a.savingsTrend.length === 0 && a.time.purchases === 0 && a.popularActivities.length === 0 &&
+      a.earnVsSpend.net === 0 && a.earnByWeek.length === 0 && a.earnByMonth.length === 0);
+    e.transactions.push({ id: "ts-only", type: "earn", amount: 5, date: "", ts: new Date("2026-11-28T10:00:00Z").getTime(), ref: "", source: "", note: "" });
+    e.transactions.push({ id: "bad-date", type: "earn", amount: 7, date: "not-a-date", ts: 0, ref: "", source: "", note: "" });
+    ECO.recompute(e);
+    const a2 = ECO.analytics(e, { today: T });
+    ok("15.6b a date-less tx falls back to its timestamp; an undatable tx is never placed in a period",
+      a2.earnByDay.some(d => d.key === "2026-11-28" && d.earned === 5) &&
+      a2.earnByDay.reduce((n, d) => n + d.earned, 0) === 5 && e.wallet.totalEarned === 12);
+    ok("15.6c the report is valid JSON carrying the real ledger", (() => {
+      const rep = JSON.parse(ECO.reportJSON(e, { today: T }));
+      return rep.app === "aalim-economy-report" && rep.transactions.length === 2 && rep.wallet.totalEarned === 12 && rep.analytics.earnVsSpend.totalEarned === 12;
+    })());
+  }
+  { /* 15.7 privacy: wellbeing never reaches analytics or reports */
+    const e = seeded();
+    ECO.earn(e, 50, { date: T, ref: "seed" });
+    e.wellbeing.enabled = true;
+    ECO.wbAddScreenGoal(e, { name: "UNIQUE-BOUNDARY-XYZ", limitMins: 60 });
+    ECO.wbLogHabit(e, { date: T, tag: "UNIQUE-TAG-XYZ", note: "UNIQUE-NOTE-XYZ" });
+    ECO.wbLogFocus(e, { date: T, mins: 25 });
+    ECO.wbAddMilestone(e, { date: T, title: "UNIQUE-MILESTONE-XYZ" });
+    const rep = ECO.reportJSON(e, { today: T });
+    const an = JSON.stringify(ECO.analytics(e, { today: T }));
+    ok("15.7 private wellbeing records appear in neither the export nor the analytics",
+      !rep.includes("UNIQUE-BOUNDARY-XYZ") && !rep.includes("UNIQUE-TAG-XYZ") && !rep.includes("UNIQUE-NOTE-XYZ") && !rep.includes("UNIQUE-MILESTONE-XYZ") &&
+      !an.includes("UNIQUE-") && !("wellbeing" in JSON.parse(rep)));
+    const walletBefore = e.wallet.balance, txBefore = e.transactions.length;
+    ECO.wbLogHabit(e, { tag: "another" }); ECO.wbDelete(e, "habitLog", e.wellbeing.habitLog[0].id);
+    ok("15.7b wellbeing ops never move coins or create transactions", e.wallet.balance === walletBefore && e.transactions.length === txBefore);
+  }
+  { /* 15.8 wellbeing model */
+    const e = ECO.normalize({});
+    ok("15.8 defaults: disabled, empty lists", e.wellbeing.enabled === false && e.wellbeing.screenGoals.length === 0 && e.wellbeing.habitLog.length === 0 && e.wellbeing.focusLog.length === 0 && e.wellbeing.milestones.length === 0);
+    ok("15.8b adds validate honestly (no coin effects anywhere)",
+      ECO.wbAddScreenGoal(e, { name: "x", limitMins: 0 }).why === "bad-limit" &&
+      ECO.wbLogFocus(e, { mins: 0 }).why === "bad-mins" &&
+      ECO.wbAddMilestone(e, { title: "  " }).why === "empty-title" &&
+      ECO.wbAddScreenGoal(e, { name: "Phone after 9", limitMins: 45 }).ok &&
+      ECO.wbAddMilestone(e, { title: "A calm week" }).ok && e.transactions.length === 0);
+    const sum = ECO.wbSummary(e);
+    ok("15.8c summary counts positively — days counted, never days missed", sum.screenGoals === 1 && sum.milestones === 1 && Object.keys(sum).every(k => !/missed|failed|streak/.test(k)));
+    ok("15.8d deletes work and refuse cleanly", ECO.wbDelete(e, "milestones", e.wellbeing.milestones[0].id).ok && ECO.wbDelete(e, "milestones", "ghost").why === "not-found" && ECO.wbDelete(e, "nope", "x").why === "not-found");
+  }
+  { /* 15.9 wellbeing migration & merge */
+    const dirty = ECO.normalize({ wellbeing: { enabled: 1, habitLog: [{ id: "h1", tag: "a".repeat(200) }, { id: "h1", tag: "dup" }, null, { tag: "no-id" }], screenGoals: [{ id: "g1", name: "b", limitMins: -5 }], focusLog: "junk", milestones: [{ id: "m1", title: "t", date: "2026-01-01" }] } });
+    ok("15.9 hostile wellbeing payloads sanitise: dups dropped, lengths capped, junk ignored",
+      dirty.wellbeing.enabled === true && dirty.wellbeing.habitLog.length === 2 && dirty.wellbeing.habitLog[0].tag.length <= 60 &&
+      dirty.wellbeing.screenGoals[0].limitMins === 0 && Array.isArray(dirty.wellbeing.focusLog) && dirty.wellbeing.focusLog.length === 0);
+    const A = ECO.normalize({ wellbeing: { enabled: false, milestones: [{ id: "m-A", title: "one", date: "2026-01-01", ts: 1 }] } });
+    const B = ECO.normalize({ wellbeing: { enabled: true, milestones: [{ id: "m-A", title: "one", date: "2026-01-01", ts: 1 }, { id: "m-B", title: "two", date: "2026-01-02", ts: 2 }] } });
+    const m = ECO.merge(A, B);
+    ok("15.9b merge unions private records by id; enabling wins, never silently switches off",
+      m.wellbeing.enabled === true && m.wellbeing.milestones.length === 2);
+    const rt = ECO.normalize(JSON.parse(JSON.stringify(B)));
+    ok("15.9c backup round-trip preserves private records exactly", rt.wellbeing.milestones.length === 2 && rt.wellbeing.enabled === true && rt.wellbeing.milestones[1].title === "two");
+  }
+}
+
 const vc = new VirtualConsole();
 const problems = [];
 vc.on("jsdomError", e => { const m = String(e.message || e); if (!m.includes("scrollTo")) problems.push("jsdomError: " + m); });
@@ -779,6 +906,72 @@ JSDOM.fromFile(path.resolve(ROOT, "index.html"), {
       ok("14.7 assumptions are visible alongside the numbers", (() => {
         const txt = win.document.getElementById("aiAssump").textContent;
         return txt.includes("separate what-if") && txt.includes("Target year") && txt.includes("not debt");
+      })());
+      /* ---------------------------- 16. Stage 7 integration (in-app) */
+      ok("16.1 the hub shows exactly six tabs with the required labels", (() => {
+        win.eval("showPage('economy'); renderEconomy();");
+        const labels = [...win.document.querySelectorAll("#ecoTabs [role='tab']")].map(b => b.textContent.trim());
+        return labels.join("|") === "Overview|Earn|Marketplace|Bank|Analytics|Absolute Investment" &&
+               win.document.querySelector('[data-ecotab="overview"]').getAttribute("aria-selected") === "true";
+      })());
+      ok("16.2 each tab activates exactly one pane", (() => {
+        return ["earn", "market", "bank", "analytics", "ai", "overview"].every(t => {
+          win.eval(`switchEcoTab('${t}')`);
+          const panes = [...win.document.querySelectorAll(".ecoPane")];
+          return win.document.getElementById("ecoPane-" + t).classList.contains("active") &&
+                 panes.filter(p => p.classList.contains("active")).length === 1;
+        });
+      })());
+      ok("16.3 the Absolute Investment panel is ONE node, reparented — never duplicated", (() => {
+        win.eval("showPage('economy'); switchEcoTab('ai');");
+        const inHub = win.document.getElementById("ecoPane-ai").contains(win.document.getElementById("aiTotals"));
+        const single1 = win.document.querySelectorAll("#aiTotals").length === 1;
+        win.eval("showPage('absinvest');");
+        const backHome = win.document.getElementById("absinvest").contains(win.document.getElementById("aiTotals"));
+        const single2 = win.document.querySelectorAll("#aiTotals").length === 1;
+        const rendered = win.document.getElementById("aiTotals").textContent.includes("original cumulative");
+        win.eval("showPage('economy');");
+        return inHub && single1 && backHome && single2 && rendered;
+      })());
+      ok("16.4 Overview shows wallet, remaining purchased time, recent transactions and goals", (() => {
+        win.eval(`ECO.earn(state.economy, 200, {ref:'ov-seed',source:'test',date:today()}); ECO.buy(state.economy,'reading',60,{}); save(true); renderEconomy();`);
+        const d = win.document;
+        return d.getElementById("ecoWallet").textContent.includes("coins available") &&
+               Number(d.getElementById("ecoOvRemain").textContent.match(/(\d+)\s*purchased minutes left/)[1]) >= 60 &&
+               d.querySelectorAll("#ecoOvRecent tbody tr").length > 0 &&
+               d.getElementById("ecoOvGoals").textContent.includes("total saved");
+      })());
+      ok("16.5 Analytics panes render real figures and export controls", (() => {
+        win.eval("switchEcoTab('analytics'); renderEconomy();");
+        const d = win.document;
+        return !!d.querySelector("#ecoAnEarn svg") && d.getElementById("ecoAnES").textContent.includes("earned (all time)") &&
+               d.querySelectorAll("#ecoAnSpend tbody tr").length > 0 && d.getElementById("ecoAnTime").textContent.includes("remaining") &&
+               d.getElementById("ecoExpJson") !== null && d.getElementById("ecoExpCopy") !== null;
+      })());
+      ok("16.6 no pane leaks NaN or undefined into the UI", (() => {
+        win.eval("['overview','earn','market','bank','analytics'].forEach(t => { switchEcoTab(t); });");
+        const html = [...win.document.querySelectorAll(".ecoPane")].map(p => p.innerHTML).join("");
+        return !html.includes("NaN") && !html.includes(">undefined<");
+      })());
+      ok("16.7 wellbeing: private, optional, coin-free, export-free", (() => {
+        win.eval("switchEcoTab('overview'); renderEconomy();");
+        const d = win.document;
+        const startsDisabled = d.getElementById("wbEnable") !== null;
+        win.eval(`document.getElementById('wbEnable').dispatchEvent(new Event('click',{bubbles:true}));`);
+        const controls = d.getElementById("wbSgAdd") !== null && d.getElementById("wbHabitAdd") !== null && d.getElementById("wbFocusAdd") !== null && d.getElementById("wbMsAdd") !== null;
+        const balBefore = win.eval("state.economy.wallet.balance");
+        win.eval(`document.getElementById('wbMsTitle').value = 'IT-PRIVATE-MILESTONE'; document.getElementById('wbMsAdd').dispatchEvent(new Event('click',{bubbles:true}));`);
+        const balAfter = win.eval("state.economy.wallet.balance");
+        const counted = win.eval("state.economy.wellbeing.milestones.filter(m => m.title === 'IT-PRIVATE-MILESTONE').length") === 1;
+        const outOfReport = win.eval("ECO.reportJSON(state.economy)").includes("IT-PRIVATE-MILESTONE") === false;
+        const persisted = JSON.parse(win.localStorage.getItem("aalimTrackerV2")).economy.wellbeing.milestones.some(m => m.title === "IT-PRIVATE-MILESTONE");
+        const noGuilt = !d.getElementById("ecoWellbeingBox").textContent.toLowerCase().match(/fine|penalt|debt|owe|streak|ashamed/);
+        return startsDisabled && controls && balBefore === balAfter && counted && outOfReport && persisted && noGuilt;
+      })());
+      ok("16.8 responsive hub CSS is present (wrap-friendly tabs, hidden panes)", (() => {
+        const css = [...win.document.querySelectorAll("style")].map(x => x.textContent).join("");
+        return css.includes(".ecoPane{display:none}") && css.includes(".ecoPane.active{display:block}") && css.includes("flex-wrap:wrap") &&
+               !!win.document.querySelector('meta[name="viewport"]');
       })());
       ok("6.9 no page errors during boot and economy rendering", problems.length === 0, problems.slice(0, 3).join(" / "));
     } catch (e) {

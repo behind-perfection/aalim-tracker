@@ -56,6 +56,12 @@
       { id: "browsing",   name: "Casual browsing",  cat: "play",     price15: 6, limitDaily: 60 }
     ];
   }
+  /* Private, optional digital-wellbeing space. Pure records: it can never
+     touch coins, create fines, deduct, expire or disclose anything. It is
+     deliberately excluded from analytics() and reportJSON(). */
+  function defaultWellbeing() {
+    return { enabled: false, screenGoals: [], habitLog: [], focusLog: [], milestones: [] };
+  }
   function defaults() {
     return {
       version: VERSION,
@@ -66,6 +72,7 @@
       activityCatalog: defaultCatalog(),
       purchasedTime: [],
       settings: defaultSettings(),
+      wellbeing: defaultWellbeing(),
       absoluteInvestment: {
         entries: [],
         annualInflationRate: null,       /* null = user has not provided one */
@@ -668,6 +675,171 @@
     return e.absoluteInvestment.calculationHistory.length < before ? { ok: true } : { ok: false, why: "not-found" };
   }
 
+  /* ------------------------------------------- private wellbeing records
+     Positive framing only. Every op is a plain record add/delete; nothing
+     here pays, fines, deducts or expires, and nothing requires details —
+     labels are whatever the user chooses to type, or nothing at all. */
+  function wbAddScreenGoal(e, spec) {
+    spec = spec || {};
+    var name = String(spec.name || "").trim().slice(0, 80);
+    var limit = pos(spec.limitMins);
+    if (!(limit > 0)) return { ok: false, why: "bad-limit" };
+    var g = { id: spec.id || id("sg"), name: name || "Screen boundary", limitMins: limit, createdAt: Date.now() };
+    e.wellbeing.screenGoals.push(g);
+    return { ok: true, item: g };
+  }
+  function wbLogHabit(e, spec) {
+    spec = spec || {};
+    var h = { id: spec.id || id("hb2"), date: String(spec.date || todayStr()), tag: String(spec.tag || "").trim().slice(0, 60), note: String(spec.note || "").trim().slice(0, 200), ts: Date.now() };
+    e.wellbeing.habitLog.push(h);
+    return { ok: true, item: h };
+  }
+  function wbLogFocus(e, spec) {
+    spec = spec || {};
+    var f = { id: spec.id || id("fc"), date: String(spec.date || todayStr()), mins: pos(spec.mins), note: String(spec.note || "").trim().slice(0, 200), ts: Date.now() };
+    if (!(f.mins > 0)) return { ok: false, why: "bad-mins" };
+    e.wellbeing.focusLog.push(f);
+    return { ok: true, item: f };
+  }
+  function wbAddMilestone(e, spec) {
+    spec = spec || {};
+    var title = String(spec.title || "").trim().slice(0, 120);
+    if (!title) return { ok: false, why: "empty-title" };
+    var m = { id: spec.id || id("ms"), date: String(spec.date || todayStr()), title: title, ts: Date.now() };
+    e.wellbeing.milestones.push(m);
+    return { ok: true, item: m };
+  }
+  function wbDelete(e, list, itemId) {
+    var arr = e.wellbeing[list];
+    if (!Array.isArray(arr)) return { ok: false, why: "not-found" };
+    var before = arr.length;
+    e.wellbeing[list] = arr.filter(function (x) { return !(x && x.id === itemId); });
+    return e.wellbeing[list].length < before ? { ok: true } : { ok: false, why: "not-found" };
+  }
+  function wbSummary(e) {
+    var wb = e.wellbeing;
+    var days = {};
+    wb.habitLog.concat(wb.focusLog).forEach(function (x) { if (x && x.date) days[x.date] = 1; });
+    return {
+      daysCounted: Object.keys(days).length,          /* "days you counted", never "days missed" */
+      habits: wb.habitLog.length,
+      focusMinutes: wb.focusLog.reduce(function (n, f) { return n + pos(f.mins); }, 0),
+      milestones: wb.milestones.length,
+      screenGoals: wb.screenGoals.length
+    };
+  }
+
+  /* ---------------------------------------------------------- analytics
+     Every figure is derived from the ledger, purchase records and catalogue.
+     Missing data is shown as zero or "no data" — never invented. Period
+     series are zero-filled (a day with no activity truthfully earned 0).
+     Wellbeing data is NEVER included here or in reportJSON(). */
+  function dateKey(t) {
+    var d = String(t.date || "");
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d)) return d;
+    return t.ts ? new Date(t.ts).toISOString().slice(0, 10) : "";
+  }
+  function isoWeek(dstr) {                            /* Monday-based week key */
+    var d = new Date(dstr + "T00:00:00Z");
+    var day = (d.getUTCDay() + 6) % 7;
+    d.setUTCDate(d.getUTCDate() - day);
+    return d.toISOString().slice(0, 10);
+  }
+  function analytics(e, opts) {
+    opts = opts || {};
+    var today = /^\d{4}-\d{2}-\d{2}$/.test(String(opts.today || "")) ? String(opts.today) : todayStr();
+    var txs = e.transactions || [];
+    var dayMap = {}, weekMap = {}, monthMap = {};
+    var add = function (map, key, t) {
+      var b = map[key] || (map[key] = { key: key, earned: 0, spent: 0, saved: 0 });
+      var a = int(t.amount);
+      if (t.type === "earn") b.earned += pos(a);
+      else if (t.type === "refund") b.spent -= pos(a);          /* refunds net spending */
+      else if (t.type === "spend") b.spent += pos(a);
+      else if (t.type === "adjust") { if (a >= 0) b.earned += a; else b.spent += -a; }
+      else if (t.type === "save") b.saved += pos(a);
+      else if (t.type === "withdraw") b.saved -= pos(a);
+    };
+    txs.forEach(function (t) {
+      var d = dateKey(t);
+      if (!d) return;
+      add(dayMap, d, t); add(weekMap, isoWeek(d), t); add(monthMap, d.slice(0, 7), t);
+    });
+    var lastDays = function (n) {
+      var out = [], base = new Date(today + "T00:00:00");
+      for (var i = n - 1; i >= 0; i--) {
+        var d = new Date(base); d.setDate(d.getDate() - i);
+        var k = d.toISOString().slice(0, 10);
+        out.push(dayMap[k] || { key: k, earned: 0, spent: 0, saved: 0 });
+      }
+      return out;
+    };
+    var byDay = lastDays(14);
+    var byWeek = Object.keys(weekMap).map(function (k) { return weekMap[k]; }).sort(function (a, b) { return a.key < b.key ? -1 : 1; }).slice(-8);
+    var byMonth = Object.keys(monthMap).map(function (k) { return monthMap[k]; }).sort(function (a, b) { return a.key < b.key ? -1 : 1; }).slice(-6);
+
+    /* spending by activity & category — from purchase records (cancelled = refunded, excluded from net) */
+    var byActivity = {}, byCat = {};
+    (e.purchasedTime || []).forEach(function (p) {
+      var act = byActivity[p.activityId] || (byActivity[p.activityId] = { activityId: p.activityId, name: p.name || p.activityId, count: 0, mins: 0, gross: 0, refunded: 0, net: 0 });
+      var cat = catalogGet(e, p.activityId), ck = cat ? cat.cat : "other";
+      var c2 = byCat[ck] || (byCat[ck] = { cat: ck, count: 0, gross: 0, refunded: 0, net: 0 });
+      act.count++; c2.count++; act.mins += pos(p.mins); act.gross += pos(p.cost); c2.gross += pos(p.cost);
+      if (p.status === "cancelled") { act.refunded += pos(p.cost); c2.refunded += pos(p.cost); }
+      else { act.net += pos(p.cost); c2.net += pos(p.cost); }
+    });
+
+    /* purchased vs used time */
+    var time = { pendingMins: 0, activeMins: 0, doneMins: 0, cancelledMins: 0, remainingMins: 0, purchases: (e.purchasedTime || []).length };
+    (e.purchasedTime || []).forEach(function (p) {
+      var m = pos(p.mins);
+      if (p.status === "pending") time.pendingMins += m;
+      else if (p.status === "active") time.activeMins += m;
+      else if (p.status === "done") time.doneMins += m;
+      else if (p.status === "cancelled") time.cancelledMins += m;
+    });
+    time.remainingMins = time.pendingMins + time.activeMins;
+
+    /* savings trend: running balance at the end of each of the last 8 weeks */
+    var sav = txs.filter(function (t) { return t.type === "save" || t.type === "withdraw"; })
+      .map(function (t) { return { d: dateKey(t), v: txSavings(t) }; })
+      .filter(function (x) { return x.d; })
+      .sort(function (a, b) { return a.d < b.d ? -1 : 1; });
+    var run = 0, weekEnd = {}, order = [];
+    sav.forEach(function (x) { run += x.v; var k = isoWeek(x.d); if (!(k in weekEnd)) order.push(k); weekEnd[k] = run; });
+    var savingsTrend = order.slice(-8).map(function (k) { return { week: k, balance: weekEnd[k] }; });
+
+    var popular = Object.keys(byActivity).map(function (k) { return byActivity[k]; })
+      .sort(function (a, b) { return b.mins - a.mins || b.count - a.count; });
+
+    var d30 = lastDays(30);
+    return {
+      today: today,
+      earnByDay: byDay, earnByWeek: byWeek, earnByMonth: byMonth,
+      spendByActivity: Object.keys(byActivity).map(function (k) { return byActivity[k]; }),
+      spendByCategory: Object.keys(byCat).map(function (k) { return byCat[k]; }),
+      savingsTrend: savingsTrend, time: time, popularActivities: popular,
+      earnVsSpend: {
+        totalEarned: e.wallet.totalEarned, totalSpent: e.wallet.totalSpent,
+        net: e.wallet.totalEarned - e.wallet.totalSpent,
+        last30: { earned: d30.reduce(function (n, x) { return n + x.earned; }, 0), spent: d30.reduce(function (n, x) { return n + x.spent; }, 0) }
+      }
+    };
+  }
+  /* Exportable report — the user's own data, as JSON. Private wellbeing
+     records are NEVER part of it. */
+  function reportJSON(e, opts) {
+    var an = analytics(e, opts);
+    return JSON.stringify({
+      app: "aalim-economy-report", version: VERSION, generatedAt: new Date().toISOString(),
+      note: "Estimated figures from a fictional personal economy. Private wellbeing records are never included in this report.",
+      wallet: e.wallet, savings: { balance: e.savings.balance, goals: e.savings.goals.map(function (g) { return goalView(e, g); }) },
+      settings: e.settings, activityCatalog: e.activityCatalog,
+      analytics: an,
+      transactions: e.transactions
+    }, null, 2);
+  }
+
   /* ---------------------------------------------------------- normalize */
   function normTx(t) {
     if (!t || typeof t !== "object") return null;
@@ -755,6 +927,31 @@
       bonuses: Object.assign({}, d.bonuses, (s.bonuses && typeof s.bonuses === "object") ? s.bonuses : {})
     };
 
+    var wb = x.wellbeing || {};
+    var wbList = function (v, f) {
+      var out = [], seen = {};
+      A(v).forEach(function (it) {
+        var r = f(it);
+        if (r && r.id && !seen[r.id]) { seen[r.id] = 1; out.push(r); }
+      });
+      return out;
+    };
+    e.wellbeing = {
+      enabled: !!wb.enabled,
+      screenGoals: wbList(wb.screenGoals, function (g) {
+        return g && typeof g === "object" ? { id: String(g.id || id("sg")), name: String(g.name || "").slice(0, 80), limitMins: pos(g.limitMins), createdAt: Number(g.createdAt) || 0 } : null;
+      }),
+      habitLog: wbList(wb.habitLog, function (h) {
+        return h && typeof h === "object" ? { id: String(h.id || id("hb2")), date: String(h.date || ""), tag: String(h.tag || "").slice(0, 60), note: String(h.note || "").slice(0, 200), ts: Number(h.ts) || 0 } : null;
+      }),
+      focusLog: wbList(wb.focusLog, function (f2) {
+        return f2 && typeof f2 === "object" ? { id: String(f2.id || id("fc")), date: String(f2.date || ""), mins: pos(f2.mins), note: String(f2.note || "").slice(0, 200), ts: Number(f2.ts) || 0 } : null;
+      }),
+      milestones: wbList(wb.milestones, function (m) {
+        return m && typeof m === "object" ? { id: String(m.id || id("ms")), date: String(m.date || ""), title: String(m.title || "").slice(0, 120), ts: Number(m.ts) || 0 } : null;
+      })
+    };
+
     var ai = x.absoluteInvestment || {};
     var entries = [], seenE = {};
     A(ai.entries).forEach(function (en) {
@@ -804,6 +1001,13 @@
       activityCatalog: byId(a.activityCatalog.concat(b.activityCatalog), "id"),
       savings: { goals: byId(a.savings.goals.concat(b.savings.goals), "id") },
       settings: Object.assign({}, a.settings, b.settings),
+      wellbeing: {
+        enabled: !!(a.wellbeing.enabled || b.wellbeing.enabled),   /* enabling wins; a merge never silently switches it off */
+        screenGoals: byId(a.wellbeing.screenGoals.concat(b.wellbeing.screenGoals), "id"),
+        habitLog: byId(a.wellbeing.habitLog.concat(b.wellbeing.habitLog), "id"),
+        focusLog: byId(a.wellbeing.focusLog.concat(b.wellbeing.focusLog), "id"),
+        milestones: byId(a.wellbeing.milestones.concat(b.wellbeing.milestones), "id")
+      },
       absoluteInvestment: {
         entries: byId(a.absoluteInvestment.entries.concat(b.absoluteInvestment.entries), "id"),
         annualInflationRate: b.absoluteInvestment.annualInflationRate !== null ? b.absoluteInvestment.annualInflationRate : a.absoluteInvestment.annualInflationRate,
@@ -829,6 +1033,9 @@
     contribute: contribute, withdrawFromGoal: withdrawFromGoal,
     AI_CATEGORIES: AI_CATEGORIES, aiCat: aiCat, aiFind: aiFind, aiYearOf: aiYearOf,
     aiAddEntry: aiAddEntry, aiEditEntry: aiEditEntry, aiDeleteEntry: aiDeleteEntry,
+    defaultWellbeing: defaultWellbeing, wbAddScreenGoal: wbAddScreenGoal, wbLogHabit: wbLogHabit,
+    wbLogFocus: wbLogFocus, wbAddMilestone: wbAddMilestone, wbDelete: wbDelete, wbSummary: wbSummary,
+    analytics: analytics, reportJSON: reportJSON,
     aiSetInflation: aiSetInflation, aiSetGrowth: aiSetGrowth, aiCompute: aiCompute,
     aiSnapshot: aiSnapshot, aiDeleteSnapshot: aiDeleteSnapshot,
     txWallet: txWallet, txSavings: txSavings
