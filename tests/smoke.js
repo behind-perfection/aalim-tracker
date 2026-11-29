@@ -127,7 +127,34 @@ JSDOM.fromFile(path.resolve(ROOT, "index.html"), {
 
         /* --- v88 tab-open animations --- */
         ok("cards carry stagger delays", !!doc.querySelector("#dashboard .card[style*='animation-delay']"));
-        ok("virtual lab unlocked (v91)", w.eval("LAB_LOCKED") === false);
+        ok("virtual lab locked — COMING SOON", w.eval("LAB_LOCKED") === true);
+        ok("locked hubs render 🔒 + COMING SOON in the sidebar", (() => {
+            const q = doc.querySelector("#side button[data-h='quest']"), l = doc.querySelector("#side button[data-h='lab']");
+            return !!q && !!l && q.classList.contains("locked") && l.classList.contains("locked")
+                && /COMING SOON/.test(q.textContent) && /COMING SOON/.test(l.textContent)
+                && q.querySelector("i").textContent === "🔒" && l.querySelector("i").textContent === "🔒";
+        })());
+        ok("clicking a locked hub shows the toast and never navigates into it", (() => {
+            const before = w.eval("curPage");
+            doc.querySelector("#side button[data-h='quest']").click();
+            doc.querySelector("#side button[data-h='lab']").click();
+            const t = doc.getElementById("soonToast");
+            return w.eval("curPage") === before && !!t && t.classList.contains("show") && /COMING SOON/.test(t.textContent)
+                && !doc.querySelector(".page.active#lq") && !doc.querySelector(".page.active#vlab");
+        })());
+        ok("search palette marks locked pages COMING SOON and menuGo refuses them", (() => {
+            w.eval("menuOpen(); document.getElementById('mq').value='life'; menuRender();");
+            const hit = [...doc.querySelectorAll("#mlist .mg button")].find(b => /LifeQuest/i.test(b.textContent));
+            const lockedOk = !!hit && hit.classList.contains("locked") && /COMING SOON/.test(hit.textContent);
+            const before = w.eval("curPage");
+            w.eval("menuGo('lq'); menuGo('vlab'); menuClose();");
+            return lockedOk && w.eval("curPage") === before;
+        })());
+        ok("deep links and restore-on-boot never land on a locked section", (() => {
+            const g1 = w.eval("deeplinkGuard('lq')"), g2 = w.eval("deeplinkGuard('vlab')"), g3 = w.eval("deeplinkGuard('study')");
+            const pop = w.eval("(function(){ location.hash = '#!lq'; window.dispatchEvent(new PopStateEvent('popstate')); return curPage; })()");
+            return g1 === "dashboard" && g2 === "dashboard" && g3 === "study" && pop !== "lq";
+        })());
         w.hbOpen("karate");
         const k = doc.querySelector(".stinger.karate");
         ok("karate tab plays the karate sequence", !!k && !!k.querySelector(".k-legF") && (k.textContent || "").includes("HIYAA!"));

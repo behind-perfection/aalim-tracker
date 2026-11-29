@@ -1,12 +1,13 @@
 /* Service worker for Aalim's Class 10 Command Centre.
    Keep CACHE in step with APP_VERSION in index.html: bump both together
    whenever you publish a new version, so phones pick up the update. */
-const CACHE = "aalim-tracker-v96";
+const CACHE = "aalim-tracker-v99";
 const LIBS = "aalim-libs"; // PDF reader engine, kept across app updates
 const ASSETS = [
   "./",
   "index.html",
   "cloud-config.js",
+  "econ.js",
   "supabase-2.119.0.js",
   "manifest.webmanifest",
   "icon-192.png",
@@ -21,7 +22,17 @@ const ASSETS = [
   "labviews.js",
   "chemcore.js",
   "physcore.js",
-  "biocore.js"
+  "biocore.js",
+  "lq-boot.js",
+  "lifequest.css",
+  "lq-store.js",
+  "lq-adapter.js",
+  "lq-mapper.js",
+  "lq-character.js",
+  "lq-world.js",
+  "lq-render.js",
+  "lq-ui.js",
+  "lifequest.js"
 ];
 
 self.addEventListener("install", (event) => {
