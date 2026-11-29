@@ -1,0 +1,71 @@
+# Personal Economy — implementation plan (Phase 1 output)
+
+Scope: add a fictional-currency economy (earn → spend on optional activity time →
+voluntary savings) plus an **Absolute Investment** tab that estimates family
+expenditure. LIFEQUEST is paused: no `lq-*` file, `lifequest.css` or LIFEQUEST
+test may change.
+
+## 1. What the inspection found
+
+| concern | where | consequence for the economy |
+|---|---|---|
+| central state | `index.html` `state` (loaded via `loadState()` → `normalize()`) | economy lives at `state.economy`; one persistence path |
+| persistence | `save()` writes `JSON.stringify(state)` to `aalimTrackerV2` | free once economy is in `normalize()` |
+| backup/export | `backupPayload()` serialises the whole `state` | included automatically |
+| import | `importData()` → `normalize(inc)` then `mergeState()` or replace | covered by extending both functions |
+| cloud sync | `cloudUploadLocal()` uploads the whole state snapshot; `cloudMergeRemote()` uses `mergeState()` | covered by the same merge extension; stable ids + union-by-id prevent duplicate transactions |
+| navigation | `initNav()` hard-codes `[id,label]` items; pages are `<section class="page">` | new tabs = two nav items + two sections (added together with their UI, not before) |
+| rendering | `renderAll()` list of render fns, each wrapped in `safeRun` | economy renderers join that list when the UI lands |
+| offline | `sw.js` `ASSETS[]` | `econ.js` added to the list |
+| tests | `tests/smoke.js` boots `index.html` in jsdom with memory localStorage | `tests/economy.js` reuses the same harness |
+
+Safest insertion point: a new standalone module `econ.js` (loaded before the
+inline app script) that owns the economy model; `index.html` changes are three
+surgical hooks — `normalize()`, `mergeState()`, and later `renderAll()`/nav.
+
+## 2. Money rules (binding)
+
+* Currency: integer **coins**, fictional. No real INR, no payments, no banking.
+* Every movement is an immutable transaction `{id, ts, date, type, amount, ref,
+  source, note}`; balances are **derived** by `recompute()` so wallet and
+  ledger can never disagree. Corrections are new `adjust` transactions, never
+  edits of history.
+* Types: `earn +`, `spend −`, `refund +`, `save −wallet/+savings`,
+  `withdraw +savings/−wallet`, `adjust ±` (audited correction).
+* No negatives: every spend/save/withdraw validates first and refuses.
+* No debt, no fines, no mandatory savings, no expiry.
+* Essentials (sleep, meals, prayer, rest, necessary breaks) are never in the
+  marketplace and never need coins.
+* Reward claims are `{ref, kind}`-unique: one record, one reward, forever;
+  reopening/editing a task never re-pays.
+
+## 3. Stage order (as instructed)
+
+1. **Inspect** — this document. ✔
+2. **Data model + migration** — `econ.js`: defaults, `normalize`, `merge`,
+   ledger primitives, guards. Tests `tests/economy.js`. ✔ 27/27
+   (regression: smoke PASS, lab 55/55, lifequest 168/168 untouched).
+3. **Wages & bonuses** — study-time wages (configurable rate + daily cap,
+   partial hours proportional), completion bonuses referencing tracker
+   records, extracurricular bonuses (opt-in hourly wage), reward history UI.
+4. **Marketplace** — catalogue, 15/30/60/120-min purchases, balances,
+   start/complete/cancel with pending-only refunds, daily limits.
+5. **Savings** — transfers both ways, goals with progress, history.
+6. **Absolute Investment** — nav tab with the exact label, manual +
+   year-by-year entries, nominal / inflation / +4% scenarios kept separate,
+   category & year breakdowns, SVG chart, assumptions panel.
+7. **Dashboard & analytics** — Economy hub with Overview/Earn/Marketplace/
+   Bank/Analytics tabs + a sixth tab reusing the Absolute Investment panel.
+8. **Backup/sync/offline** — verify export/import/sync carry the economy
+   (structurally already true; pinned by tests), sw asset list.
+9. **Regression** — full suites + LIFEQUEST-untouched proof.
+
+## 4. Conflicts & resolutions
+
+* *Version stamps:* `tests/lifequest.js` pins `APP_VERSION`/`CACHE`. They stay
+  untouched until the final release of this feature; when they are bumped the
+  two pin assertions are updated in the same commit and called out in the
+  report (test maintenance, not LIFEQUEST functionality).
+* *Dashboard vs separate tab:* "Absolute Investment" is a top-level nav tab
+  (exact label) AND the sixth dashboard tab; both render the same panel from
+  one renderer, so nothing is duplicated or renamed.
