@@ -122,6 +122,105 @@ function memoryStorage(window) {
     }
   });
 }
+/* ------------------------------------- 7. Stage 3: wages & bonuses (unit) */
+{
+  const mkView = over => Object.assign({ today: "2026-11-17", study: [], homework: [], progress: {}, hobbyLog: [], extraLog: [] }, over || {});
+  const activate = () => { const e = ECO.normalize({}); ECO.processRewards(e, mkView()); return e; }; /* sets wageStartDate + baseline with no records */
+
+  { /* 7.1 partial hours */
+    const e = activate();
+    ECO.processRewards(e, mkView({ study: [{ date: "2026-11-17", mins: 50 }] }));
+    const b50 = e.wallet.balance;                       /* floor(50/60*20) = 16 */
+    ECO.processRewards(e, mkView({ study: [{ date: "2026-11-17", mins: 50 }, { date: "2026-11-17", mins: 40 }] })); /* +90 total → floor(90/60*20)=30 */
+    ok("7.1 partial hours pay proportionally (floor, integer coins)", b50 === 16 && e.wallet.balance === 30, b50 + "→" + e.wallet.balance);
+  }
+  { /* 7.2 daily cap across multiple sessions */
+    const e = activate();
+    const study = [300, 200, 100].map((m, i) => ({ date: "2026-11-17", mins: m, subject: "s" + i }));
+    ECO.processRewards(e, mkView({ study }));            /* 600 min → 200 raw, capped 100 */
+    ok("7.2 the daily cap holds across multiple same-day sessions", e.wallet.balance === 100, String(e.wallet.balance));
+    ECO.processRewards(e, mkView({ study: study.concat([{ date: "2026-11-17", mins: 120 }]) }));
+    ok("7.2b more minutes on a capped day pay nothing further", e.wallet.balance === 100);
+  }
+  { /* 7.3 no retroactive windfall + explicit backfill */
+    const e = ECO.normalize({});                          /* fresh: activation happens WITH history present */
+    const hist = [{ date: "2026-01-05", mins: 120 }, { date: "2026-01-06", mins: 90 }];
+    ECO.processRewards(e, mkView({ study: hist }));       /* wageStartDate := today → history ignored */
+    ok("7.3 enabling the economy pays NOTHING for historical days", e.wallet.balance === 0 && e.settings.wageStartDate === "2026-11-17", String(e.wallet.balance));
+    const r = ECO.backfillWages(e, mkView({ study: hist }));
+    ECO.processRewards(e, mkView({ study: hist }));
+    ok("7.3b explicit backfill rewards history once, under the cap", r.ok && r.from === "2026-01-05" && e.wallet.balance === 40 + 30, String(e.wallet.balance));
+    ECO.processRewards(e, mkView({ study: hist }));
+    ok("7.3c backfill is idempotent", e.wallet.balance === 70);
+  }
+  { /* 7.4 baseline: pre-existing completions never pay; new ones pay once */
+    const e = ECO.normalize({});
+    const old = { homework: [{ id: "hw-old", title: "Old", status: "Done" }], progress: { "Mathematics|Polynomials": "Mastered" }, hobbyLog: [{ id: "hb-old", date: "2026-02-01", mins: 30 }] };
+    ECO.processRewards(e, mkView(old));
+    ok("7.4 records that pre-date activation are baselined, not paid", e.wallet.balance === 0 && e.rewardClaims.length === 3 && e.rewardClaims.every(c => c.amount === 0 && c.baseline), JSON.stringify(e.wallet));
+    ECO.processRewards(e, mkView({
+      homework: old.homework.concat([{ id: "hw-new", title: "New", status: "Done" }]),
+      progress: Object.assign({}, old.progress, { "Science|Life Processes": "Mastered" }),
+      hobbyLog: old.hobbyLog.concat([{ id: "hb-new", date: "2026-11-17", mins: 45, title: "Chess" }])
+    }));
+    ok("7.4b genuine completions AFTER activation pay exactly once", e.wallet.balance === 5 + 15 + 5, String(e.wallet.balance));
+  }
+  { /* 7.5 editing / reopening completed records */
+    const e = activate();
+    const v = mkView({ homework: [{ id: "hw1", title: "X", status: "Done" }] });
+    ECO.processRewards(e, v); const after = e.wallet.balance;
+    v.homework[0].status = "To do";                       /* reopened */
+    ECO.processRewards(e, v);
+    ok("7.5 reopening a completed item never claws back (no punishment)", e.wallet.balance === after && after === 5);
+    v.homework[0].status = "Done";                        /* re-completed */
+    ECO.processRewards(e, v);
+    ok("7.5b re-completing the same record pays nothing a second time", e.wallet.balance === after);
+  }
+  { /* 7.6 duplicate runs & duplicate claims */
+    const e = activate();
+    const v = mkView({ study: [{ date: "2026-11-17", mins: 60 }] });
+    ECO.processRewards(e, v); const r2 = ECO.processRewards(e, v); const r3 = ECO.processRewards(e, v);
+    ok("7.6 repeated engine runs are silent (idempotent)", r2.paid.length === 0 && r3.paid.length === 0 && e.wallet.balance === 20);
+    const c = ECO.claim(e, "hw:dup", "bonus", 9, {});
+    ok("7.6b duplicate claim for one record+kind is refused", c.ok === false && c.why === "already-claimed" || (ECO.claim(e, "manual:x", "bonus", 9, {}).ok && ECO.claim(e, "manual:x", "bonus", 9, {}).ok === false));
+  }
+  { /* 7.7 multi-device merge convergence */
+    const view = mkView({ study: [{ date: "2026-11-17", mins: 90 }], homework: [{ id: "hwM", title: "M", status: "Done" }] });
+    const A = ECO.normalize({}); A.settings.wageStartDate = "2026-11-01"; A.settings.bonusBaselineDone = true;
+    const B = ECO.normalize({}); B.settings.wageStartDate = "2026-11-01"; B.settings.bonusBaselineDone = true;
+    ECO.processRewards(A, view); ECO.processRewards(B, view);   /* both devices pay independently */
+    const m = ECO.merge(A, B);
+    ECO.processRewards(m, view);
+    ok("7.7 two devices paying the same achievements merge to ONE payment", m.wallet.balance === 30 + 5 && m.transactions.length === 2, JSON.stringify(m.wallet) + " txs:" + m.transactions.length);
+  }
+  { /* 7.8 opt-in extracurricular hourly wage */
+    const e = activate();
+    const v = mkView({ hobbyLog: [{ id: "hb1", date: "2026-11-17", mins: 120, title: "Drawing" }] });
+    ECO.processRewards(e, v);
+    ok("7.8 extracurricular hourly wage is OFF by default (bonus only)", e.wallet.balance === 5 && e.settings.payExtraHourly === false, String(e.wallet.balance));
+    e.settings.payExtraHourly = true;
+    ECO.processRewards(e, v);
+    ok("7.8b opt-in pays floor(mins/60 × extraWagePerHour) as a capped top-up", e.wallet.balance === 5 + 20, String(e.wallet.balance)); /* 120min × 10 = 20 */
+    e.settings.dailyCap = 25; const e2 = e;
+    ECO.processRewards(e2, mkView({ study: [{ date: "2026-11-18", mins: 120 }], hobbyLog: [{ id: "hb2", date: "2026-11-18", mins: 120 }] }));
+    const day18 = e2.transactions.filter(t => t.ref && t.ref.indexOf("wage:2026-11-18:") === 0).reduce((n, t) => n + t.amount, 0);
+    ok("7.8c study + extra wages share one daily cap", day18 <= 25, String(day18));
+  }
+  { /* 7.9 no pressure mechanics */
+    const e = activate();
+    ECO.processRewards(e, mkView({ today: "2026-12-20" }));  /* 33 idle days pass */
+    ok("7.9 inactivity creates no transactions, no penalties, no negatives", e.transactions.length === 0 && e.wallet.balance === 0 && e.savings.balance === 0);
+    ECO.processRewards(e, mkView({ today: "2026-12-20", study: [{ date: "2026-12-20", mins: 60 }] }));
+    const before = e.wallet.balance;
+    e.settings.wagePerHour = 5;                              /* rate cut afterwards */
+    ECO.processRewards(e, mkView({ today: "2026-12-20", study: [{ date: "2026-12-20", mins: 60 }] }));
+    ok("7.9b lowering the rate later never reclaims already-paid wages", e.wallet.balance === before && before === 20);
+    const fut = activate();
+    ECO.processRewards(fut, mkView({ study: [{ date: "2027-06-01", mins: 600 }] }));
+    ok("7.9c future-dated records pay nothing until their day arrives", fut.wallet.balance === 0);
+  }
+}
+
 const vc = new VirtualConsole();
 const problems = [];
 vc.on("jsdomError", e => { const m = String(e.message || e); if (!m.includes("scrollTo")) problems.push("jsdomError: " + m); });
@@ -162,7 +261,44 @@ JSDOM.fromFile(path.resolve(ROOT, "index.html"), {
         const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
         return html.indexOf('src="econ.js"') > -1 && html.indexOf('src="econ.js"') < html.indexOf("const STORAGE_KEY");
       })());
-      ok("6.9 no page errors during boot", problems.length === 0, problems.slice(0, 3).join(" / "));
+      /* ------------------------------ 8. Stage 3 integration (in-app) */
+      ok("8.1 Economy tab exists in the nav and as a page", (() => {
+        const navBtns = [...win.document.querySelectorAll("#nav button")].map(b => b.textContent);
+        return navBtns.some(t => t.includes("Economy")) && !!win.document.getElementById("economy");
+      })());
+      ok("8.2 renderEconomy populates wallet, settings and history", (() => {
+        win.eval("showPage('economy'); renderEconomy();");
+        const d = win.document;
+        return d.getElementById("ecoWallet").textContent.includes("coins available") &&
+               d.getElementById("ecoSettings").querySelector("[data-eco='wagePerHour']") !== null &&
+               d.getElementById("ecoHistory").innerHTML.length > 10;
+      })());
+      ok("8.3 logging a study session pays the wage end-to-end and persists", (() => {
+        const before = win.eval("state.economy.wallet.balance");
+        win.eval(`state.study.unshift({ date: today(), mins: 60, subject: "Mathematics", type: "Self", note: "eco-test" }); renderAll();`);
+        const after = win.eval("state.economy.wallet.balance");
+        const raw = JSON.parse(win.localStorage.getItem("aalimTrackerV2"));
+        return after === before + 20 && raw.economy.wallet.balance === after;
+      })());
+      ok("8.4 completing homework pays the bonus once, re-renders never double-pay", (() => {
+        const before = win.eval("state.economy.wallet.balance");
+        win.eval(`state.homework.unshift({ id: "eco-it-hw", subject: "Maths", title: "Integration test", status: "Done", created: today() }); renderAll(); renderAll(); renderAll();`);
+        const after = win.eval("state.economy.wallet.balance");
+        const claims = win.eval(`state.economy.rewardClaims.filter(c => c.ref === "hw:eco-it-hw").length`);
+        return after === before + 5 && claims === 1;
+      })());
+      ok("8.5 reward history shows activity, date, amount, type and source record", (() => {
+        win.eval("renderEconomy();");
+        const rows = [...win.document.querySelectorAll("#ecoHistory tbody tr")];
+        const hwRow = rows.find(r => r.textContent.includes("hw:eco-it-hw"));
+        return rows.length > 0 && !!hwRow && hwRow.textContent.includes("Integration test") && hwRow.textContent.includes("+5") && hwRow.cells.length === 5;
+      })());
+      ok("8.6 the earning engine never mutates tracker records", (() => {
+        const snap = win.eval(`JSON.stringify({ s: state.study[0], h: state.homework[0] })`);
+        win.eval("renderAll(); renderAll();");
+        return win.eval(`JSON.stringify({ s: state.study[0], h: state.homework[0] })`) === snap;
+      })());
+      ok("6.9 no page errors during boot and economy rendering", problems.length === 0, problems.slice(0, 3).join(" / "));
     } catch (e) {
       ok("integration harness", false, String(e && e.message));
     }

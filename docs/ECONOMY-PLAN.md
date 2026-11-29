@@ -48,6 +48,29 @@ surgical hooks — `normalize()`, `mergeState()`, and later `renderAll()`/nav.
 3. **Wages & bonuses** — study-time wages (configurable rate + daily cap,
    partial hours proportional), completion bonuses referencing tracker
    records, extracurricular bonuses (opt-in hourly wage), reward history UI.
+   ✔ 52/52 (regression: smoke PASS, lab 55/55, lifequest 168/168 untouched).
+
+   **Stage 3 formulas (integer coins, floor-rounded, never negative):**
+   * study wage for day D = `floor(totalStudyMins(D)/60 × wagePerHour)`
+   * opt-in extra wage    = `floor((hobbyLog+extraLog mins)(D)/60 × extraWagePerHour)`
+   * daily wage payout    = `min(study + extra, dailyCap)` — bonuses uncapped
+   * top-ups: claim ref `wage:<date>:<expectedTotal>` pays only the diff vs
+     ledger-summed payouts for that day, so edits and multi-device merges
+     converge without ever double-paying; rate cuts never claw back
+   * bonuses: homework `status==="Done"` → `bonuses.homework` keyed `hw:<id>`;
+     progress `"Mastered"` → `bonuses.mastered` keyed `ch:<subject|chapter>`;
+     hobbyLog session → `bonuses.hobby` keyed `hb:<id>` — each once forever
+     (reopen → re-complete pays nothing; no clawback on reopen)
+   * **no retroactive windfall:** `wageStartDate` is set to *today* on first
+     engine run; pre-existing completions are snapshotted as zero-pay
+     `baseline` claims. Historical study days pay only after the explicit
+     user action `ECO.backfillWages()` (confirm-dialog button in the tab)
+   * **engine reads tracker records but never mutates them** (`ecoTick()`
+     passes a read-only view; pinned by test 8.6)
+   * **out of scope (documented):** `state.tasks` and `state.extraLog` have
+     no stable ids (index-managed), so per-record task bonuses are not paid —
+     paying them would require mutating tracker records or unstable refs.
+     extraLog minutes still count toward the opt-in hourly wage aggregate.
 4. **Marketplace** — catalogue, 15/30/60/120-min purchases, balances,
    start/complete/cancel with pending-only refunds, daily limits.
 5. **Savings** — transfers both ways, goals with progress, history.

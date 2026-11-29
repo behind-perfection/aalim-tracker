@@ -28,11 +28,17 @@
     return {
       currency: "coins",                 /* fictional; never INR */
       wagePerHour: 20,                   /* coins per verified study hour */
-      dailyCap: 100,                     /* max coins earned per day */
+      dailyCap: 100,                     /* max wage coins per day (bonuses excluded) */
+      extraWagePerHour: 10,              /* opt-in extracurricular hourly wage */
+      wageStartDate: null,               /* null = set to "today" on first engine run:
+                                            history is NEVER auto-paid (no windfall);
+                                            backfillWages() is the explicit opt-in */
+      bonusBaselineDone: false,          /* first run snapshots existing completions
+                                            as zero-pay claims so old records never pay */
       refundPending: true,               /* cancel before start = full refund */
       payExtraHourly: false,             /* extracurricular hourly wage is opt-in */
       bonuses: {
-        homework: 5, chapter: 10, mock: 25, mastered: 15, project: 40,
+        homework: 5, chapter: 10, mock: 25, mastered: 15, project: 40, hobby: 5,
         reading: 4, engineering: 4, research: 4, drawing: 4, chess: 4
       }
     };
@@ -150,11 +156,141 @@
     if (claimed(e, ref, kind)) return { ok: false, why: "already-claimed" };
     o = o || {};
     var cid = o.id || id("cl");
-    e.rewardClaims.push({ id: cid, ref: ref, kind: kind, amount: pos(amount), ts: o.ts || Date.now(), date: o.date || todayStr() });
+    e.rewardClaims.push({ id: cid, ref: ref, kind: kind, amount: pos(amount), ts: o.ts || Date.now(), date: o.date || todayStr(), baseline: !!o.baseline || undefined });
+    if (o.baseline) return { ok: true, tx: null, baseline: true };  /* snapshot: records the ref, pays nothing */
     /* the paying transaction gets a deterministic id derived from the record,
-       so two devices that recorded the same claim merge into ONE payment */
-    var po = Object.assign({}, o, { id: "txc-" + ref + "|" + kind });
-    return { ok: true, tx: earn(e, amount, po) };
+       so two devices that recorded the same claim merge into ONE payment;
+       the claim ref travels on the tx so paidForPrefix can audit a day */
+    var po = Object.assign({}, o, { id: "txc-" + ref + "|" + kind, ref: o.ref || ref });
+    var res = earn(e, amount, po);
+    return { ok: true, tx: res.tx };
+  }
+
+  /* ------------------------------------------------------- Stage 3: wages
+     processRewards(e, view) is the ONLY paying path. It is idempotent, runs
+     on every render tick, never mutates tracker records, and refuses to pay
+     for history unless the user explicitly backfills.
+
+     view = { today, study:[{date,mins}], homework:[{id,title,status}],
+              progress:{key:status}, hobbyLog:[{id,date,mins,title}],
+              extraLog:[{date,activity,mins}] }
+
+     Formulas (all integer coins, floor-rounded, never negative):
+       study minutes on D  → floor(mins/60 × wagePerHour)
+       opt-in extra wage   → floor(extraMins/60 × extraWagePerHour)
+       daily wage total    → min(study + extra, dailyCap)   (bonuses uncapped)
+       top-ups             → diff vs already-paid, claim ref carries the
+                              expected total so merges converge, never double
+     Bonuses: homework "Done" → bonuses.homework keyed hw:<id>;
+              progress "Mastered" → bonuses.mastered keyed ch:<subject|chapter>;
+              hobbyLog session → bonuses.hobby keyed hb:<id>.
+     Records that already existed when the economy was first enabled are
+     snapshotted as zero-pay baseline claims — no retroactive windfall.   */
+  function paidForPrefix(e, prefix) {
+    return (e.transactions || []).reduce(function (n, t) {
+      if (String(t.ref || "").indexOf(prefix) !== 0) return n;
+      return n + txWallet(t);
+    }, 0);
+  }
+  function minsOn(list, date) {
+    return (list || []).reduce(function (n, r) {
+      return r && r.date === date ? n + Math.max(0, int(r.mins)) : n;
+    }, 0);
+  }
+  function wageDays(view) {
+    /* every distinct date across the activity sources, ascending */
+    var set = {};
+    ["study", "hobbyLog", "extraLog"].forEach(function (k) {
+      (view[k] || []).forEach(function (r) { if (r && r.date) set[r.date] = 1; });
+    });
+    return Object.keys(set).sort();
+  }
+  function processRewards(e, view) {
+    view = view || {};
+    var st = e.settings, out = { changed: false, paid: [], baselined: 0 };
+    var today = view.today || todayStr();
+
+    /* 1. wage policy: wages start the day the economy is first enabled */
+    if (!st.wageStartDate) { st.wageStartDate = today; out.changed = true; }
+
+    /* 2. baseline snapshot of pre-existing completions (zero-pay claims) */
+    if (!st.bonusBaselineDone) {
+      (view.homework || []).forEach(function (h) {
+        if (h && h.id && h.status === "Done") {
+          var r = claim(e, "hw:" + h.id, "bonus", 0, { baseline: true, source: "homework", note: "Baseline (existed before Economy was enabled)" });
+          if (r.ok) out.baselined++;
+        }
+      });
+      Object.keys(view.progress || {}).forEach(function (k) {
+        if (view.progress[k] === "Mastered") {
+          var r = claim(e, "ch:" + k, "bonus", 0, { baseline: true, source: "chapter", note: "Baseline (existed before Economy was enabled)" });
+          if (r.ok) out.baselined++;
+        }
+      });
+      (view.hobbyLog || []).forEach(function (h) {
+        if (h && h.id) {
+          var r = claim(e, "hb:" + h.id, "bonus", 0, { baseline: true, source: "hobby", note: "Baseline (existed before Economy was enabled)" });
+          if (r.ok) out.baselined++;
+        }
+      });
+      st.bonusBaselineDone = true;
+      out.changed = true;
+    }
+
+    /* 3. daily wages — proportional, capped, top-up-safe */
+    wageDays(view).forEach(function (D) {
+      if (D < st.wageStartDate) return;              /* history needs explicit backfill */
+      if (D > today) return;                         /* never pay for the future */
+      var studyPart = Math.floor(minsOn(view.study, D) / 60 * pos(st.wagePerHour));
+      var extraPart = st.payExtraHourly
+        ? Math.floor((minsOn(view.hobbyLog, D) + minsOn(view.extraLog, D)) / 60 * pos(st.extraWagePerHour))
+        : 0;
+      var expected = Math.min(studyPart + extraPart, pos(st.dailyCap));
+      var paid = paidForPrefix(e, "wage:" + D + ":");
+      var diff = expected - paid;
+      if (diff <= 0) return;
+      var r = claim(e, "wage:" + D + ":" + expected, "wage", diff, {
+        source: "study", date: today,
+        note: "Study wage " + D + " · " + minsOn(view.study, D) + " min" +
+              (extraPart ? " + extra " + (minsOn(view.hobbyLog, D) + minsOn(view.extraLog, D)) + " min" : "")
+      });
+      if (r.ok) { out.changed = true; out.paid.push(r.tx); }
+    });
+
+    /* 4. completion bonuses — genuine completions, stable ids, once each */
+    (view.homework || []).forEach(function (h) {
+      if (!h || !h.id || h.status !== "Done") return;
+      var r = claim(e, "hw:" + h.id, "bonus", pos(st.bonuses.homework), {
+        source: "homework", note: "Homework done: " + (h.title || h.id)
+      });
+      if (r.ok && r.tx) { out.changed = true; out.paid.push(r.tx); }
+    });
+    Object.keys(view.progress || {}).forEach(function (k) {
+      if (view.progress[k] !== "Mastered") return;
+      var r = claim(e, "ch:" + k, "bonus", pos(st.bonuses.mastered), {
+        source: "chapter", note: "Chapter mastered: " + k.replace("|", " · ")
+      });
+      if (r.ok && r.tx) { out.changed = true; out.paid.push(r.tx); }
+    });
+    (view.hobbyLog || []).forEach(function (h) {
+      if (!h || !h.id) return;
+      var r = claim(e, "hb:" + h.id, "bonus", pos(st.bonuses.hobby), {
+        source: "hobby", note: "Skill session: " + (h.title || h.sec || "extracurricular")
+      });
+      if (r.ok && r.tx) { out.changed = true; out.paid.push(r.tx); }
+    });
+
+    if (out.changed) recompute(e);
+    return out;
+  }
+  /* Explicit migration policy: the user (and only the user) can opt to reward
+     historical study days. Everything still flows through the daily cap and
+     the idempotent claims — a backfill can never double-pay. */
+  function backfillWages(e, view) {
+    var days = wageDays(view || {}).filter(function (D) { return minsOn((view || {}).study, D) > 0; });
+    if (!days.length) return { ok: false, why: "no-history" };
+    e.settings.wageStartDate = days[0];
+    return { ok: true, from: days[0] };
   }
 
   /* ---------------------------------------------------------- normalize */
@@ -235,6 +371,9 @@
       currency: d.currency,
       wagePerHour: pos(s.wagePerHour === undefined ? d.wagePerHour : s.wagePerHour),
       dailyCap: pos(s.dailyCap === undefined ? d.dailyCap : s.dailyCap),
+      extraWagePerHour: pos(s.extraWagePerHour === undefined ? d.extraWagePerHour : s.extraWagePerHour),
+      wageStartDate: /^\d{4}-\d{2}-\d{2}$/.test(String(s.wageStartDate || "")) ? String(s.wageStartDate) : null,
+      bonusBaselineDone: !!s.bonusBaselineDone,
       refundPending: s.refundPending === undefined ? d.refundPending : !!s.refundPending,
       payExtraHourly: !!s.payExtraHourly,
       bonuses: Object.assign({}, d.bonuses, (s.bonuses && typeof s.bonuses === "object") ? s.bonuses : {})
@@ -303,6 +442,7 @@
     addTx: addTx, earn: earn, spend: spend, refund: refund, adjust: adjust,
     toSavings: toSavings, fromSavings: fromSavings, canAfford: canAfford,
     claim: claim, claimed: claimed,
+    processRewards: processRewards, backfillWages: backfillWages, paidForPrefix: paidForPrefix,
     txWallet: txWallet, txSavings: txSavings
   };
   if (typeof module !== "undefined" && module.exports) module.exports = ECO;

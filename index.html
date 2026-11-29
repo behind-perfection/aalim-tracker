@@ -433,6 +433,12 @@ body.fs-open{overflow:hidden}
 <div class="card"><h2>📝 Export Data for Analysis</h2><p class="muted">Export a JSON snapshot and upload it to ChatGPT when you want deeper analysis. This keeps the tracker portable and does not expose your data automatically.</p><button class="action" onclick="exportData()">Download tracker data (.json)</button> <button class="action secondary" onclick="document.getElementById('importFile').click()">Import previous version data</button><input id="importFile" type="file" accept=".json" style="display:none" onchange="importData(event)"></div>
 </section>
 
+<section id="economy" class="page">
+<div class="grid2"><div class="card"><h2>💰 Wallet</h2><div id="ecoWallet"></div></div><div class="card"><h2>🏦 Savings</h2><div id="ecoSavings"></div></div></div>
+<div class="card"><h2>⚙️ Earning settings</h2><p class="muted">Fictional coins only — nothing here touches real money. Wages are proportional to logged minutes, capped per day, and every reward is paid exactly once per record. Editing or reopening a completed item never pays twice, and nothing is ever deducted for inactivity.</p><div id="ecoSettings"></div></div>
+<div class="card"><h2>🧾 Reward history</h2><p class="muted">Activity, date, amount, reward type and the source record for every coin earned. Corrections appear as separate audited adjustments — history is never rewritten.</p><div id="ecoHistory"></div></div>
+</section>
+
 <section id="settings" class="page">
 <div class="card"><h2>🔄 App updates</h2><p class="muted">Updates install themselves in the background: when a new version is ready you get an "Update now" banner, and it auto-applies while the app is closed or in the background. This button forces a check right now.</p><div class="row" style="justify-content:flex-start"><button type="button" class="action" onclick="checkAppUpdate()">Check for updates</button> <span id="updStatus" class="muted" role="status"></span></div></div>
 <div class="card"><h2>⚙ Exam Dates & Settings</h2><p class="muted">Countdowns tick every second and show days, hours, minutes and seconds. Enter the actual date/time once your school/CBSE schedule is known.</p>
@@ -689,7 +695,7 @@ function fxHobby(t) {
 }
 function fxStaggerInit() { document.querySelectorAll(".page").forEach(p => { p.querySelectorAll(".card").forEach((c, i) => { c.style.animationDelay = Math.min(i * 45, 360) + "ms"; }); }); }
 function initNav() {
-    const items = [["dashboard", "Dashboard"], ["today", "Today"], ["homework", "Homework"], ["syllabus", "Syllabus"], ["study", "Study Log"], ["calendar", "Calendar & Trends"], ["exams", "Exam Syllabus"], ["practice", "Practice"], ["feynman", "Feynman Lab"], ["vlab", "🧪 Virtual Lab"], ["flash", "Flashcards"], ["mistakes", "Mistakes"], ["workout", "Workout"], ["lift", "Strength Lab"], ["deen", "Deen Corner"], ["library", "Library"], ["movies", "🎬 Movies"], ["research", "🛠️ Projects"], ["biz", "Business"], ["report", "Weekly Report"], ["tasks", "Goals"], ["extra", "Extra-Curriculars"], ["hof", "Hall of Fame"], ["analytics", "Analytics"], ["settings", "Settings"]];
+    const items = [["dashboard", "Dashboard"], ["today", "Today"], ["homework", "Homework"], ["syllabus", "Syllabus"], ["study", "Study Log"], ["calendar", "Calendar & Trends"], ["exams", "Exam Syllabus"], ["practice", "Practice"], ["feynman", "Feynman Lab"], ["vlab", "🧪 Virtual Lab"], ["flash", "Flashcards"], ["mistakes", "Mistakes"], ["workout", "Workout"], ["lift", "Strength Lab"], ["deen", "Deen Corner"], ["library", "Library"], ["movies", "🎬 Movies"], ["research", "🛠️ Projects"], ["biz", "Business"], ["report", "Weekly Report"], ["tasks", "Goals"], ["extra", "Extra-Curriculars"], ["hof", "Hall of Fame"], ["analytics", "Analytics"], ["economy", "💰 Economy"], ["settings", "Settings"]];
     $("nav").innerHTML = items.map(([id, label]) => `<button type="button" data-page="${id}" onclick="showPage('${id}')">${label}</button>`).join("");
     document.querySelector('nav button').classList.add('active');
 }
@@ -5264,8 +5270,52 @@ ${avg === null ? '<div class="muted" style="margin:8px 0">No marks logged yet. A
 ${cbseBlock(avg)}
 <p class="muted" style="font-size:12px;margin-bottom:0">Figures are first-list cut-offs for the general category from news reports; only Ravenshaw and BJB are from the latest (2026-27) list, the rest are older and may have moved. Reserved categories, later lists and spot rounds differ. Your test average is only a guide to your Board percentage. Check the official SAMS notice (<a href="https://samsodisha.gov.in" target="_blank" rel="noopener noreferrer">samsodisha.gov.in</a>) for how Class 10 marks are counted, usually after results in May–June, with the first list in July. <a href="https://odishatv.in/odisha/ravenshaw-higher-secondary-school-tops-odisha-2-cut-off-list-again-429-lakh-students-selected-in-first-phase-12146413" target="_blank" rel="noopener noreferrer">Source: OdishaTV, 2026-27 list ↗</a></p>`;
 }
+/* ------------------------------------------------- Personal Economy (Stage 3)
+   ecoTick() is the only paying path: it hands the tracker records to ECO as a
+   read-only view (never mutating them) and lets the idempotent engine decide.
+   renderEconomy() shows wallet, settings and the reward history. */
+function ecoTick() {
+    if (!window.ECO || !state.economy) return;
+    const view = { today: today(), study: state.study, homework: state.homework, progress: state.progress, hobbyLog: state.hobbyLog, extraLog: state.extraLog };
+    const r = ECO.processRewards(state.economy, view);
+    if (r && r.changed) save("econ");
+}
+function renderEconomy() {
+    if (!window.ECO || !state.economy) return;
+    const e = state.economy, w = e.wallet, st = e.settings;
+    $("ecoWallet").innerHTML = `<div class="statline"><div class="stat"><strong>${w.balance}</strong><span class="muted">coins available</span></div><div class="stat"><strong>${w.totalEarned}</strong><span class="muted">total earned</span></div><div class="stat"><strong>${w.totalSpent}</strong><span class="muted">total spent</span></div></div><p class="muted small">Wage policy: earning started <b>${esc(st.wageStartDate || "today")}</b> — history before that date is not auto-paid. Daily wage cap: <b>${st.dailyCap}</b> coins (bonuses are not capped). No fines, no debt, no inactivity penalties — ever.</p>`;
+    $("ecoSavings").innerHTML = `<div class="statline"><div class="stat"><strong>${e.savings.balance}</strong><span class="muted">coins saved</span></div><div class="stat"><strong>${e.savings.goals.length}</strong><span class="muted">goals</span></div></div><p class="muted small">Saving is always optional. Savings goals and transfers arrive in a later stage of the Economy build.</p>`;
+    const b = st.bonuses;
+    $("ecoSettings").innerHTML = `<div class="formgrid">
+<div><label class="muted small">Study wage (coins / hour)</label><input type="number" min="0" step="1" data-eco="wagePerHour" value="${st.wagePerHour}"></div>
+<div><label class="muted small">Daily wage cap (coins)</label><input type="number" min="0" step="1" data-eco="dailyCap" value="${st.dailyCap}"></div>
+<div><label class="muted small">Homework done bonus</label><input type="number" min="0" step="1" data-eco-b="homework" value="${b.homework}"></div>
+<div><label class="muted small">Chapter mastered bonus</label><input type="number" min="0" step="1" data-eco-b="mastered" value="${b.mastered}"></div>
+<div><label class="muted small">Skill session bonus</label><input type="number" min="0" step="1" data-eco-b="hobby" value="${b.hobby}"></div>
+<div><label class="muted small">Extracurricular wage (coins / hour)</label><input type="number" min="0" step="1" data-eco="extraWagePerHour" value="${st.extraWagePerHour}" ${st.payExtraHourly ? "" : "disabled"}></div>
+<div class="full"><label><input type="checkbox" style="width:auto" data-eco-flag="payExtraHourly" ${st.payExtraHourly ? "checked" : ""}> Pay an hourly wage for extracurricular minutes (opt-in; off by default — sessions still earn the small bonus above)</label></div>
+<div class="full"><button type="button" class="action secondary" id="ecoBackfill">🕘 Reward my historical study days</button> <span class="muted small">Explicit one-time choice: pays past study days (from ${esc(st.wageStartDate || "the start date")} backwards) under the same daily cap. Never runs automatically.</span></div>
+</div>`;
+    $("ecoSettings").querySelectorAll("[data-eco]").forEach(inp => inp.addEventListener("change", () => { st[inp.dataset.eco] = Math.max(0, Math.round(Number(inp.value) || 0)); save("econ"); renderEconomy(); }));
+    $("ecoSettings").querySelectorAll("[data-eco-b]").forEach(inp => inp.addEventListener("change", () => { st.bonuses[inp.dataset.ecoB] = Math.max(0, Math.round(Number(inp.value) || 0)); save("econ"); renderEconomy(); }));
+    const flag = $("ecoSettings").querySelector("[data-eco-flag]");
+    flag.addEventListener("change", () => { st.payExtraHourly = flag.checked; save("econ"); renderEconomy(); });
+    $("ecoBackfill").addEventListener("click", () => {
+        const view = { today: today(), study: state.study, hobbyLog: state.hobbyLog, extraLog: state.extraLog };
+        if (!confirm("Reward historical study days? This pays your logged study from before " + (st.wageStartDate || "today") + " under the same daily cap. Each day is still paid once, never twice.")) return;
+        const r = ECO.backfillWages(state.economy, view);
+        if (!r.ok) { alert("No historical study days found."); return; }
+        ecoTick(); renderEconomy();
+    });
+    const txs = e.transactions.slice().sort((a, b2) => (b2.ts || 0) - (a.ts || 0)).slice(0, 200);
+    $("ecoHistory").innerHTML = txs.length ? `<table class="tbl"><thead><tr><th>Date</th><th>Activity</th><th>Type</th><th>Source record</th><th style="text-align:right">Amount</th></tr></thead><tbody>${txs.map(t => {
+        const kind = t.type === "adjust" ? "correction" : (t.source === "study" ? "wage" : t.source ? "bonus · " + esc(t.source) : esc(t.type));
+        const amt = t.type === "spend" || t.type === "save" ? "−" + t.amount : (t.type === "adjust" ? (t.amount >= 0 ? "+" : "") + t.amount : "+" + t.amount);
+        return `<tr><td>${esc(t.date || "")}</td><td>${esc(t.note || t.type)}</td><td><span class="pill">${kind}</span></td><td class="muted small">${esc(t.ref || "—")}</td><td style="text-align:right"><b>${amt}</b></td></tr>`;
+    }).join("")}</tbody></table>` : '<div class="empty">No rewards yet — log study time or complete homework and your first coins appear here.</div>';
+}
 function renderAll() {
-    [renderBatches, updateCountdowns, renderSummary, renderSyllabus, renderStudy, renderTasks, renderExtra, renderExams, renderExamSummary, renderTracking, renderInsights, renderAnalytics, renderSettings, renderToday, renderMarks, renderQuestions, renderFeynman, renderWorkout, renderDash, renderDream, renderLift, renderDeen, renderLib, renderBiz, renderFlash, renderMistakes, renderReport, renderHomework, renderHof, renderTmrw, renderGoal10, renderReadTimer, renderTrend, renderSubjTrend, renderMarkTrend, renderRdStats, renderHeat, renderPlan, renderQuiz, renderRem, renderSR, renderMovies, renderResearch, renderRuns, renderKarate, renderHobbyCat, renderWkSummary, renderBalance, hbRender, renderQuests, renderDayCover, renderSleep, renderDayCfg, renderDayAnalytics, renderAi, renderRevSched, renderPapers, renderReview, renderGoals, renderRewards, renderWotd, renderCommon, renderKGoals, renderChallenges, renderHealth, renderHealthAn, renderBk].forEach(safeRun);
+    [ecoTick, renderEconomy, renderBatches, updateCountdowns, renderSummary, renderSyllabus, renderStudy, renderTasks, renderExtra, renderExams, renderExamSummary, renderTracking, renderInsights, renderAnalytics, renderSettings, renderToday, renderMarks, renderQuestions, renderFeynman, renderWorkout, renderDash, renderDream, renderLift, renderDeen, renderLib, renderBiz, renderFlash, renderMistakes, renderReport, renderHomework, renderHof, renderTmrw, renderGoal10, renderReadTimer, renderTrend, renderSubjTrend, renderMarkTrend, renderRdStats, renderHeat, renderPlan, renderQuiz, renderRem, renderSR, renderMovies, renderResearch, renderRuns, renderKarate, renderHobbyCat, renderWkSummary, renderBalance, hbRender, renderQuests, renderDayCover, renderSleep, renderDayCfg, renderDayAnalytics, renderAi, renderRevSched, renderPapers, renderReview, renderGoals, renderRewards, renderWotd, renderCommon, renderKGoals, renderChallenges, renderHealth, renderHealthAn, renderBk].forEach(safeRun);
 }
 safeRun(initNav);
 safeRun(applyTheme);
