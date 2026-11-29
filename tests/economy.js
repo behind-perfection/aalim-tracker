@@ -330,6 +330,107 @@ function memoryStorage(window) {
   }
 }
 
+/* --------------------------------------- 11. Stage 5: savings (unit) */
+{
+  const seeded = coins => { const e = ECO.normalize({}); if (coins) ECO.earn(e, coins, { ref: "seed", source: "test" }); return e; };
+
+  { /* 11.1 both transfer directions, derived balances */
+    const e = seeded(100);
+    const r1 = ECO.toSavings(e, 40, { source: "savings", note: "in" });
+    ok("11.1 wallet → savings moves coins and both balances stay derived",
+      r1.ok && e.wallet.balance === 60 && e.savings.balance === 40 && r1.tx.type === "save");
+    const r2 = ECO.fromSavings(e, 25, { source: "savings", note: "out" });
+    ok("11.1b savings → wallet moves coins back",
+      r2.ok && e.wallet.balance === 85 && e.savings.balance === 15 && r2.tx.type === "withdraw");
+    ECO.recompute(e);
+    ok("11.1c balances equal the ledger sums at all times",
+      e.wallet.balance === 100 - 40 + 25 && e.savings.balance === 40 - 25);
+  }
+  { /* 11.2 insufficient balance & bad amounts leave no trace */
+    const e = seeded(10);
+    const snap = () => JSON.stringify({ w: e.wallet, s: e.savings, t: e.transactions });
+    const before = snap();
+    ok("11.2 over-large transfers are refused in BOTH directions with no trace",
+      ECO.toSavings(e, 11).why === "insufficient" && ECO.fromSavings(e, 1).why === "insufficient" && snap() === before);
+    ok("11.2b zero and negative amounts are refused", ECO.toSavings(e, 0).why === "insufficient" && ECO.toSavings(e, -5).why === "insufficient" && snap() === before);
+    ok("11.2c no sequence of transfers can drive either balance negative",
+      ECO.toSavings(e, 10).ok && ECO.fromSavings(e, 10).ok && e.wallet.balance === 10 && e.savings.balance === 0);
+  }
+  { /* 11.3 multiple goals with derived contributions */
+    const e = seeded(300);
+    const g1 = ECO.addGoal(e, { name: "Cricket kit", target: 150 }).goal;
+    const g2 = ECO.addGoal(e, { name: "Science fair", target: 80 }).goal;
+    const g3 = ECO.addGoal(e, { name: "New phone", target: 1000 }).goal;
+    ECO.contribute(e, g1.id, 100); ECO.contribute(e, g2.id, 80); ECO.contribute(e, g3.id, 50);
+    const v1 = ECO.goalView(e, g1), v2 = ECO.goalView(e, g2), v3 = ECO.goalView(e, g3);
+    ok("11.3 goals track saved/pct/remaining from the ledger",
+      v1.saved === 100 && v1.pct === 66 && v1.remaining === 50 &&
+      v2.saved === 80 && v2.pct === 100 && v2.remaining === 0 &&
+      v3.saved === 50 && v3.pct === 5 && v3.remaining === 950, JSON.stringify([v1, v2, v3].map(v => [v.saved, v.pct, v.remaining])));
+    ok("11.3b unallocated savings = balance − goal totals", e.savings.balance === 230 && e.wallet.balance === 70);
+    ok("11.3c a goal withdrawal can never exceed what that goal saved",
+      ECO.withdrawFromGoal(e, g1.id, 101).why === "goal-insufficient" && ECO.withdrawFromGoal(e, g1.id, 100).ok && ECO.goalView(e, g1).saved === 0);
+    ok("11.3d goal creation validates name and target",
+      ECO.addGoal(e, { name: "", target: 50 }).why === "empty-name" && ECO.addGoal(e, { name: "X", target: 0 }).why === "bad-target");
+  }
+  { /* 11.4 editing targets recomputes progress without transactions */
+    const e = seeded(200);
+    const g = ECO.addGoal(e, { name: "Kit", target: 100 }).goal;
+    ECO.contribute(e, g, 60) && ECO.contribute(e, g.id, 60);
+    const txBefore = e.transactions.length;
+    ECO.editGoal(e, g.id, { target: 240, name: "Cricket kit v2" });
+    const v = ECO.goalView(e, g);
+    ok("11.4 editing a target changes pct/remaining only — never the ledger",
+      e.transactions.length === txBefore && v.saved === 60 && v.target === 240 && v.pct === 25 && v.remaining === 180 && v.name === "Cricket kit v2");
+    ok("11.4b edit validates input", ECO.editGoal(e, g.id, { target: -5 }).why === "bad-target" && ECO.editGoal(e, g.id, { name: "  " }).why === "empty-name" && ECO.editGoal(e, "nope", { target: 10 }).why === "not-found");
+  }
+  { /* 11.5 deletion keeps every coin */
+    const e = seeded(200);
+    const g = ECO.addGoal(e, { name: "Kit", target: 100 }).goal;
+    ECO.contribute(e, g.id, 60);
+    const savBefore = e.savings.balance, txBefore = e.transactions.length;
+    const d = ECO.deleteGoal(e, g.id);
+    ok("11.5 deleting a goal removes it but keeps its coins as unallocated savings",
+      d.ok && d.freed === 60 && e.savings.goals.length === 0 && e.savings.balance === savBefore && e.transactions.length === txBefore && ECO.goalSaved(e, g.id) === 60);
+    ok("11.5b deleting twice or deleting nothing is refused cleanly", ECO.deleteGoal(e, g.id).why === "not-found");
+  }
+  { /* 11.6 duplicates: merges and backup restores can't double-count */
+    const e = seeded(200);
+    const g = ECO.addGoal(e, { name: "Kit", target: 100, id: "goal-shared" }).goal;
+    ECO.toSavings(e, 50, { id: "txsav-1", source: "savings" });
+    ECO.contribute(e, g.id, 40, { id: "txcon-1" });
+    const selfM = ECO.merge(e, ECO.normalize(JSON.parse(JSON.stringify(e))));   /* import of own backup */
+    ok("11.6 importing/merging the same ledger twice changes nothing",
+      selfM.savings.balance === 90 && selfM.wallet.balance === 110 && selfM.transactions.length === e.transactions.length && selfM.savings.goals.length === 1 && ECO.goalSaved(selfM, "goal-shared") === 40);
+    const A = seeded(200), B = seeded(200);
+    ECO.addGoal(A, { name: "Kit", target: 100, id: "goal-X" }); ECO.contribute(A, "goal-X", 30, { id: "tx-A" });
+    ECO.addGoal(B, { name: "Kit", target: 100, id: "goal-X" }); ECO.contribute(B, "goal-X", 30, { id: "tx-A" }); /* same tx synced */
+    const m = ECO.merge(A, B);
+    ok("11.6b two devices syncing the same contribution merge to ONE", m.savings.goals.length === 1 && ECO.goalSaved(m, "goal-X") === 30 && m.savings.balance === 30);
+  }
+  { /* 11.7 no automatic deductions, no mandatory saving, no expiry */
+    const e = seeded(100);
+    ECO.toSavings(e, 60, { source: "savings" });
+    const g = ECO.addGoal(e, { name: "Kit", target: 50 }).goal;
+    ECO.contribute(e, g.id, 30);
+    const txBefore = e.transactions.length;
+    const later = ECO.normalize(JSON.parse(JSON.stringify(e)));       /* "time passes", reload, re-normalize */
+    ECO.processRewards(later, { today: "2027-06-01", study: [], homework: [], progress: {}, hobbyLog: [], extraLog: [] });
+    ok("11.7 savings never shrink on their own — no deductions, no expiry, nothing mandatory",
+      later.wallet.balance === 10 && later.savings.balance === 90 && ECO.goalSaved(later, g.id) === 30 &&   /* 100 − 60 transferred − 30 contributed */
+      later.transactions.length === txBefore && later.transactions.every((t, i) => t.id === e.transactions[i].id && t.amount === e.transactions[i].amount));
+  }
+  { /* 11.8 backup round-trip keeps goals, transfers and derived balances */
+    const e = seeded(500);
+    const g = ECO.addGoal(e, { name: "Kit", target: 200, note: "Birthday plan" }).goal;
+    ECO.toSavings(e, 150, { source: "savings" }); ECO.contribute(e, g.id, 120);
+    const restored = ECO.normalize(JSON.parse(JSON.stringify(e)));
+    ok("11.8 a backup restore reproduces goals, contributions and balances exactly",
+      restored.savings.goals.length === 1 && restored.savings.goals[0].note === "Birthday plan" &&
+      ECO.goalSaved(restored, g.id) === 120 && restored.savings.balance === e.savings.balance && restored.wallet.balance === e.wallet.balance);
+  }
+}
+
 const vc = new VirtualConsole();
 const problems = [];
 vc.on("jsdomError", e => { const m = String(e.message || e); if (!m.includes("scrollTo")) problems.push("jsdomError: " + m); });
@@ -444,6 +545,49 @@ JSDOM.fromFile(path.resolve(ROOT, "index.html"), {
       ok("10.5 essentials are absent from the rendered marketplace", (() => {
         const txt = win.eval("document.getElementById('ecoMarket').textContent.toLowerCase()");
         return !/sleep|meal|prayer|rest|break/.test(txt.replace("breaks) are free always", ""));
+      })());
+      /* ------------------------------ 12. Stage 5 integration (in-app) */
+      ok("12.1 the savings interface replaced the placeholder", (() => {
+        win.eval("showPage('economy'); renderEconomy();");
+        const d = win.document;
+        return d.getElementById("ecoSavings").textContent.includes("total saved") &&
+               !d.getElementById("ecoSavings").textContent.includes("later stage") &&
+               d.querySelectorAll("#ecoSavings [data-sav]").length === 2 &&
+               d.getElementById("ecoGoals") !== null && d.getElementById("ecoSavHistory") !== null;
+      })());
+      ok("12.2 a wallet → savings transfer works through the UI and persists", (() => {
+        win.eval(`ECO.earn(state.economy, 300, {ref:'sav-seed',source:'test'}); save(true); renderEconomy();`);
+        const pre = win.eval("[state.economy.wallet.balance, state.economy.savings.balance].join(':')");
+        win.eval(`document.getElementById('ecoSavAmt').value = '70'; document.querySelector('[data-sav="in"]').dispatchEvent(new Event('click',{bubbles:true}));`);
+        const post = win.eval("[state.economy.wallet.balance, state.economy.savings.balance].join(':')");
+        const raw = JSON.parse(win.localStorage.getItem("aalimTrackerV2"));
+        const [pw, ps] = pre.split(":").map(Number);
+        return post === (pw - 70) + ":" + (ps + 70) && raw.economy.savings.balance === ps + 70;
+      })());
+      ok("12.3 goals: create, contribute and see % progress through the UI", (() => {
+        win.eval(`document.getElementById('ecoGoalName').value = 'Cricket kit'; document.getElementById('ecoGoalTarget').value = '200'; document.getElementById('ecoAddGoal').dispatchEvent(new Event('click',{bubbles:true}));`);
+        const gid = win.eval("state.economy.savings.goals[state.economy.savings.goals.length-1].id");
+        win.eval(`renderEconomy(); document.querySelector('[data-goal-amt="${gid}"]').value = '50'; document.querySelector('[data-gcon="${gid}"]').dispatchEvent(new Event('click',{bubbles:true}));`);
+        const v = win.eval(`(function(){ const g = state.economy.savings.goals[state.economy.savings.goals.length-1]; const v = ECO.goalView(state.economy, g); return [v.saved, v.pct, v.remaining].join(':'); })()`);
+        const txt = win.document.getElementById("ecoGoals").textContent;
+        return v === "50:25:150" && txt.includes("Cricket kit") && txt.includes("25%");
+      })());
+      ok("12.4 an unaffordable transfer is refused in-app with zero side effects", (() => {
+        const snap = win.eval("[state.economy.wallet.balance, state.economy.savings.balance, state.economy.transactions.length].join(':')");
+        win.eval(`window.alert = () => {}; document.getElementById('ecoSavAmt').value = '999999'; document.querySelector('[data-sav="in"]').dispatchEvent(new Event('click',{bubbles:true}));`);
+        return win.eval("[state.economy.wallet.balance, state.economy.savings.balance, state.economy.transactions.length].join(':')") === snap;
+      })());
+      ok("12.5 deleting a goal through the UI keeps its coins in savings", (() => {
+        const gid = win.eval("state.economy.savings.goals[state.economy.savings.goals.length-1].id");
+        const savBefore = win.eval("state.economy.savings.balance");
+        win.eval(`window.confirm = () => true; document.querySelector('[data-gdel="${gid}"]').dispatchEvent(new Event('click',{bubbles:true}));`);
+        return win.eval(`state.economy.savings.goals.filter(g => g.id === '${gid}').length`) === 0 &&
+               win.eval("state.economy.savings.balance") === savBefore;
+      })());
+      ok("12.6 savings history lists transfers with direction, note and amount", (() => {
+        win.eval("renderEconomy();");
+        const rows = [...win.document.querySelectorAll("#ecoSavHistory tbody tr")];
+        return rows.length > 0 && rows.some(r => r.textContent.includes("to savings") && r.textContent.includes("70"));
       })());
       ok("6.9 no page errors during boot and economy rendering", problems.length === 0, problems.slice(0, 3).join(" / "));
     } catch (e) {

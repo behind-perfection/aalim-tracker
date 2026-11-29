@@ -419,6 +419,89 @@
   }
   function resetCatalog(e) { e.activityCatalog = defaultCatalog(); return { ok: true }; }
 
+  /* ------------------------------------------------------- Stage 5: savings
+     Voluntary only — nothing is ever auto-deducted, mandated or expired.
+     savings.balance stays DERIVED from save/withdraw ledger transactions.
+     A goal's contribution is ALSO derived: the sum of ledger movements
+     tagged ref "goal:<id>". Stored numbers can't drift, merges can't
+     double-count (tx ids dedupe), and deleting a goal never destroys
+     coins — they simply become unallocated savings. */
+  function findGoal(e, gid) {
+    var hit = null;
+    (e.savings.goals || []).forEach(function (g) { if (g && g.id === gid) hit = g; });
+    return hit;
+  }
+  function goalSaved(e, gid) {
+    return (e.transactions || []).reduce(function (n, t) {
+      return t && t.ref === "goal:" + gid ? n + txSavings(t) : n;
+    }, 0);
+  }
+  function goalView(e, g) {
+    var saved = Math.max(0, goalSaved(e, g.id)), target = pos(g.target);
+    return {
+      id: g.id, name: g.name, note: g.note || "", target: target, saved: saved,
+      pct: target > 0 ? Math.min(100, Math.floor(saved / target * 100)) : 0,
+      remaining: Math.max(0, target - saved)
+    };
+  }
+  function addGoal(e, spec) {
+    spec = spec || {};
+    var name = String(spec.name || "").trim();
+    if (!name) return { ok: false, why: "empty-name" };
+    var target = pos(spec.target);
+    if (!(target > 0)) return { ok: false, why: "bad-target" };
+    var g = { id: spec.id || id("goal"), name: name, target: target, createdAt: Date.now(), note: String(spec.note || "") };
+    e.savings.goals.push(g);
+    return { ok: true, goal: g };
+  }
+  function editGoal(e, gid, patch) {
+    var g = findGoal(e, gid);
+    if (!g) return { ok: false, why: "not-found" };
+    patch = patch || {};
+    if (patch.name !== undefined) {
+      var name = String(patch.name).trim();
+      if (!name) return { ok: false, why: "empty-name" };
+      g.name = name;
+    }
+    if (patch.target !== undefined) {
+      var target = pos(patch.target);
+      if (!(target > 0)) return { ok: false, why: "bad-target" };
+      g.target = target;                       /* derived contributions recompute against it; no tx needed */
+    }
+    if (patch.note !== undefined) g.note = String(patch.note);
+    return { ok: true, goal: g };
+  }
+  function deleteGoal(e, gid) {
+    var g = findGoal(e, gid);
+    if (!g) return { ok: false, why: "not-found" };
+    e.savings.goals = e.savings.goals.filter(function (x) { return x.id !== gid; });
+    /* coins already saved stay in savings.balance — unallocated, never destroyed */
+    return { ok: true, freed: Math.max(0, goalSaved(e, gid)) };
+  }
+  function contribute(e, gid, amount, o) {
+    var g = findGoal(e, gid);
+    if (!g) return { ok: false, why: "not-found" };
+    o = o || {};
+    var res = toSavings(e, amount, Object.assign({}, o, {
+      ref: "goal:" + gid, source: "savings",
+      note: o.note || ("Saved toward " + g.name)
+    }));
+    if (!res.ok) return res;                    /* insufficient wallet — no trace */
+    return { ok: true, tx: res.tx, goal: goalView(e, g) };
+  }
+  function withdrawFromGoal(e, gid, amount, o) {
+    var g = findGoal(e, gid);
+    if (!g) return { ok: false, why: "not-found" };
+    if (pos(amount) > Math.max(0, goalSaved(e, gid))) return { ok: false, why: "goal-insufficient" };
+    o = o || {};
+    var res = fromSavings(e, amount, Object.assign({}, o, {
+      ref: "goal:" + gid, source: "savings",
+      note: o.note || ("Taken back from " + g.name)
+    }));
+    if (!res.ok) return res;                    /* insufficient savings — no trace */
+    return { ok: true, tx: res.tx, goal: goalView(e, g) };
+  }
+
   /* ---------------------------------------------------------- normalize */
   function normTx(t) {
     if (!t || typeof t !== "object") return null;
@@ -573,6 +656,9 @@
     DURATIONS: DURATIONS, isEssential: isEssential, catalogGet: catalogGet, dayUsage: dayUsage, priceFor: priceFor,
     buy: buy, startPurchase: startPurchase, completePurchase: completePurchase, cancelPurchase: cancelPurchase,
     addActivity: addActivity, setCatalogPrice: setCatalogPrice, setCatalogLimit: setCatalogLimit, resetCatalog: resetCatalog,
+    findGoal: findGoal, goalSaved: goalSaved, goalView: goalView,
+    addGoal: addGoal, editGoal: editGoal, deleteGoal: deleteGoal,
+    contribute: contribute, withdrawFromGoal: withdrawFromGoal,
     txWallet: txWallet, txSavings: txSavings
   };
   if (typeof module !== "undefined" && module.exports) module.exports = ECO;

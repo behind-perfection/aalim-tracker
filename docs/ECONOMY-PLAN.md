@@ -89,6 +89,19 @@ surgical hooks — `normalize()`, `mergeState()`, and later `renderAll()`/nav.
    catalogue resettable; price changes apply to future buys only —
    purchase records keep the price actually paid.
 5. **Savings** — transfers both ways, goals with progress, history.
+   ✔ 104/104 (regression: smoke PASS, lab 55/55, lifequest 168/168 untouched).
+
+   **Stage 5 rules:** voluntary only — no automatic deductions, no
+   mandatory saving, no expiry (pinned by test 11.7). Both balances stay
+   DERIVED from `save`/`withdraw` ledger txs; a goal's contribution is
+   derived too (sum of txs tagged `goal:<id>`), so imports, reloads and
+   multi-device merges can never double-count it (11.6, 11.6b). Deleting
+   a goal never destroys coins — they become unallocated savings (11.5).
+   Editing a target only recomputes pct/remaining; it never touches the
+   ledger (11.4). Goal withdrawal is capped at what that goal saved
+   (`goal-insufficient`), on top of the savings-balance guard. UI:
+   transfer form, goal rows with progress bars + contribute/take-back/
+   edit/delete, add-goal form, savings history table.
 6. **Absolute Investment** — nav tab with the exact label, manual +
    year-by-year entries, nominal / inflation / +4% scenarios kept separate,
    category & year breakdowns, SVG chart, assumptions panel.

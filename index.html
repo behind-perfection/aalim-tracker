@@ -435,6 +435,8 @@ body.fs-open{overflow:hidden}
 
 <section id="economy" class="page">
 <div class="grid2"><div class="card"><h2>💰 Wallet</h2><div id="ecoWallet"></div></div><div class="card"><h2>🏦 Savings</h2><div id="ecoSavings"></div></div></div>
+<div class="card"><h2>🎯 Savings goals</h2><p class="muted">Saving is always your choice — nothing is deducted automatically, nothing is mandatory and nothing expires. Deleting a goal never destroys the coins saved toward it; they simply become unallocated savings.</p><div id="ecoGoals"></div></div>
+<div class="card"><h2>📜 Savings history</h2><div id="ecoSavHistory"></div></div>
 <div class="card"><h2>🛒 Time Marketplace</h2><p class="muted">Buy discretionary time with coins. Prices are relative priorities you control — never a measure of worth. Essentials (sleep, meals, prayer, rest, breaks) are free always and can never appear here. Purchases of 15 / 30 / 60 / 120 minutes; cancel before starting for a full refund.</p><div id="ecoMarket"></div></div>
 <div class="card"><h2>⏱️ Purchased time</h2><div id="ecoPurchases"></div></div>
 <div class="card"><h2>⚙️ Earning settings</h2><p class="muted">Fictional coins only — nothing here touches real money. Wages are proportional to logged minutes, capped per day, and every reward is paid exactly once per record. Editing or reopening a completed item never pays twice, and nothing is ever deducted for inactivity.</p><div id="ecoSettings"></div></div>
@@ -5282,6 +5284,92 @@ function ecoTick() {
     const r = ECO.processRewards(state.economy, view);
     if (r && r.changed) save("econ");
 }
+let ecoEditGoal = null;
+function renderSavings() {
+    const e = state.economy;
+    const allocated = e.savings.goals.reduce((n, g) => n + Math.max(0, ECO.goalSaved(e, g.id)), 0);
+    const free = Math.max(0, e.savings.balance - allocated);
+    $("ecoSavings").innerHTML = `<div class="statline"><div class="stat"><strong>${e.savings.balance}</strong><span class="muted">total saved</span></div><div class="stat"><strong>${allocated}</strong><span class="muted">in goals</span></div><div class="stat"><strong>${free}</strong><span class="muted">unallocated</span></div></div>
+<div class="row" style="justify-content:flex-start;gap:8px;margin-top:10px;flex-wrap:wrap">
+<input id="ecoSavAmt" type="number" min="1" step="1" placeholder="amount" style="max-width:110px">
+<button type="button" class="action" data-sav="in">Wallet → Savings</button>
+<button type="button" class="action secondary" data-sav="out">Savings → Wallet</button>
+</div>
+<p class="muted small" style="margin-top:8px">Voluntary transfers only. A transfer is refused — with nothing recorded — if the wallet or savings balance can't cover it. Balances can never go negative.</p>`;
+    $("ecoSavings").querySelectorAll("[data-sav]").forEach(b => b.addEventListener("click", () => {
+        const amt = Math.max(0, Math.round(Number($("ecoSavAmt").value) || 0));
+        const r = b.dataset.sav === "in"
+            ? ECO.toSavings(state.economy, amt, { source: "savings", note: "Saved from wallet" })
+            : ECO.fromSavings(state.economy, amt, { source: "savings", note: "Taken back to wallet" });
+        if (!r.ok) { alert(ecoWhy(r)); return; }
+        if (!save("econ")) return;
+        renderEconomy();
+    }));
+    const editing = ecoEditGoal && e.savings.goals.some(g => g.id === ecoEditGoal) ? ecoEditGoal : null;
+    $("ecoGoals").innerHTML = (e.savings.goals.length ? e.savings.goals.map(g => {
+        const v = ECO.goalView(e, g);
+        if (g.id === editing) return `<div class="row" style="gap:8px;flex-wrap:wrap;margin:6px 0">
+<input data-gedit-id="${esc(g.id)}" data-gedit="name" value="${esc(v.name)}" placeholder="Goal name" style="max-width:200px">
+<input data-gedit-id="${esc(g.id)}" data-gedit="target" type="number" min="1" step="1" value="${v.target}" style="max-width:110px">
+<button type="button" class="action" data-gsave="${esc(g.id)}">Save changes</button>
+<button type="button" class="action secondary" data-gcancel="1">Cancel</button></div>`;
+        return `<div class="row" style="gap:10px;flex-wrap:wrap;margin:6px 0">
+<div style="min-width:160px"><b>${esc(v.name)}</b>${v.note ? ` <span class="muted small">${esc(v.note)}</span>` : ""}<br><span class="muted small">${v.saved} of ${v.target} 🪙 · ${v.pct}% · ${v.remaining} to go</span></div>
+<div style="flex:1;min-width:120px;height:16px;background:rgba(127,127,127,.12);border-radius:6px;overflow:hidden" title="${v.pct}%"><div style="width:${v.pct}%;height:100%;background:#27a06b"></div></div>
+<input data-goal-amt="${esc(g.id)}" type="number" min="1" step="1" placeholder="coins" style="max-width:90px">
+<button type="button" class="action" data-gcon="${esc(g.id)}">Contribute</button>
+<button type="button" class="action secondary" data-gwd="${esc(g.id)}">Take back</button>
+<button type="button" class="action secondary" data-gedit-open="${esc(g.id)}">Edit</button>
+<button type="button" class="danger" data-gdel="${esc(g.id)}">Delete</button></div>`;
+    }).join("") : '<div class="empty">No savings goals yet — add one below. Goals are optional; you can simply keep coins in savings with no goal at all.</div>') +
+    `<div class="row" style="justify-content:flex-start;gap:8px;margin-top:10px;flex-wrap:wrap">
+<input id="ecoGoalName" placeholder="Goal name (e.g. Cricket kit)" style="max-width:240px">
+<input id="ecoGoalTarget" type="number" min="1" step="1" placeholder="target coins" style="max-width:120px">
+<button type="button" class="action" id="ecoAddGoal">+ Add goal</button></div>`;
+    const G = $("ecoGoals");
+    G.querySelectorAll("[data-gedit-open]").forEach(b => b.addEventListener("click", () => { ecoEditGoal = b.dataset.geditOpen; renderSavings(); }));
+    G.querySelectorAll("[data-gcancel]").forEach(b => b.addEventListener("click", () => { ecoEditGoal = null; renderSavings(); }));
+    G.querySelectorAll("[data-gsave]").forEach(b => b.addEventListener("click", () => {
+        const gid = b.dataset.gsave;
+        const name = G.querySelector(`[data-gedit-id="${gid}"][data-gedit="name"]`).value;
+        const target = Number(G.querySelector(`[data-gedit-id="${gid}"][data-gedit="target"]`).value);
+        const r = ECO.editGoal(state.economy, gid, { name, target });
+        if (!r.ok) { alert(ecoWhy(r)); return; }
+        ecoEditGoal = null; save("econ"); renderEconomy();
+    }));
+    G.querySelectorAll("[data-gcon]").forEach(b => b.addEventListener("click", () => {
+        const gid = b.dataset.gcon;
+        const amt = Math.max(0, Math.round(Number(G.querySelector(`[data-goal-amt="${gid}"]`).value) || 0));
+        const r = ECO.contribute(state.economy, gid, amt);
+        if (!r.ok) { alert(ecoWhy(r)); return; }
+        save("econ"); renderEconomy();
+    }));
+    G.querySelectorAll("[data-gwd]").forEach(b => b.addEventListener("click", () => {
+        const gid = b.dataset.gwd;
+        const amt = Math.max(0, Math.round(Number(G.querySelector(`[data-goal-amt="${gid}"]`).value) || 0));
+        const r = ECO.withdrawFromGoal(state.economy, gid, amt);
+        if (!r.ok) { alert(ecoWhy(r)); return; }
+        save("econ"); renderEconomy();
+    }));
+    G.querySelectorAll("[data-gdel]").forEach(b => b.addEventListener("click", () => {
+        const gid = b.dataset.gdel, v = ECO.goalView(state.economy, ECO.findGoal(state.economy, gid) || {});
+        if (!confirm(`Delete the goal "${v.name}"? The ${v.saved} coins saved toward it stay safely in your savings — they just become unallocated.`)) return;
+        const r = ECO.deleteGoal(state.economy, gid);
+        if (!r.ok) { alert(ecoWhy(r)); return; }
+        if (ecoEditGoal === gid) ecoEditGoal = null;
+        save("econ"); renderEconomy();
+    }));
+    $("ecoAddGoal").addEventListener("click", () => {
+        const r = ECO.addGoal(state.economy, { name: $("ecoGoalName").value, target: Number($("ecoGoalTarget").value) });
+        if (!r.ok) { alert(ecoWhy(r)); return; }
+        save("econ"); renderEconomy();
+    });
+    const hist = e.transactions.filter(t => t.type === "save" || t.type === "withdraw").sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 100);
+    $("ecoSavHistory").innerHTML = hist.length ? `<table class="tbl"><thead><tr><th>Date</th><th>Direction</th><th>Note</th><th>Goal / ref</th><th style="text-align:right">Amount</th></tr></thead><tbody>${hist.map(t => {
+        const goal = (t.ref || "").indexOf("goal:") === 0 ? (ECO.findGoal(e, t.ref.slice(5)) || { name: "(goal deleted)" }).name : "";
+        return `<tr><td>${esc(t.date || "")}</td><td>${t.type === "save" ? "⬇ to savings" : "⬆ to wallet"}</td><td>${esc(t.note || "")}</td><td class="muted small">${esc(goal || t.ref || "—")}</td><td style="text-align:right"><b>${t.type === "save" ? "+" : "−"}${t.amount}</b></td></tr>`;
+    }).join("")}</tbody></table>` : '<div class="empty">No savings movements yet.</div>';
+}
 const ECO_WHY = {
     "insufficient": "Not enough coins in your wallet — nothing was deducted.",
     "daily-limit": "That would pass the daily limit you set for this activity.",
@@ -5294,6 +5382,9 @@ const ECO_WHY = {
     "not-pending": "Only pending (not yet started) purchases can be cancelled.",
     "not-active": "Start the session before completing it.",
     "duplicate-activity": "An activity with that name already exists.",
+    "goal-insufficient": "That goal doesn't have that many coins saved in it.",
+    "bad-target": "The target must be at least 1 coin.",
+    "not-found": "That record no longer exists.",
     "empty-name": "Give the activity a name first.",
     "bad-price": "The price per 15 minutes must be at least 1 coin."
 };
@@ -5357,7 +5448,7 @@ function renderEconomy() {
     if (!window.ECO || !state.economy) return;
     const e = state.economy, w = e.wallet, st = e.settings;
     $("ecoWallet").innerHTML = `<div class="statline"><div class="stat"><strong>${w.balance}</strong><span class="muted">coins available</span></div><div class="stat"><strong>${w.totalEarned}</strong><span class="muted">total earned</span></div><div class="stat"><strong>${w.totalSpent}</strong><span class="muted">total spent</span></div></div><p class="muted small">Wage policy: earning started <b>${esc(st.wageStartDate || "today")}</b> — history before that date is not auto-paid. Daily wage cap: <b>${st.dailyCap}</b> coins (bonuses are not capped). No fines, no debt, no inactivity penalties — ever.</p>`;
-    $("ecoSavings").innerHTML = `<div class="statline"><div class="stat"><strong>${e.savings.balance}</strong><span class="muted">coins saved</span></div><div class="stat"><strong>${e.savings.goals.length}</strong><span class="muted">goals</span></div></div><p class="muted small">Saving is always optional. Savings goals and transfers arrive in a later stage of the Economy build.</p>`;
+    renderSavings();
     const b = st.bonuses;
     $("ecoSettings").innerHTML = `<div class="formgrid">
 <div><label class="muted small">Study wage (coins / hour)</label><input type="number" min="0" step="1" data-eco="wagePerHour" value="${st.wagePerHour}"></div>
