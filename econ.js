@@ -1000,7 +1000,9 @@
       purchasedTime: byId(a.purchasedTime.concat(b.purchasedTime), "id"),
       activityCatalog: byId(a.activityCatalog.concat(b.activityCatalog), "id"),
       savings: { goals: byId(a.savings.goals.concat(b.savings.goals), "id") },
-      settings: Object.assign({}, a.settings, b.settings),
+      /* local (a) wins, mirroring the app-wide mergeState convention: a stale
+         import or remote snapshot never overwrites local configuration */
+      settings: Object.assign({}, b.settings, a.settings),
       wellbeing: {
         enabled: !!(a.wellbeing.enabled || b.wellbeing.enabled),   /* enabling wins; a merge never silently switches it off */
         screenGoals: byId(a.wellbeing.screenGoals.concat(b.wellbeing.screenGoals), "id"),
@@ -1010,8 +1012,8 @@
       },
       absoluteInvestment: {
         entries: byId(a.absoluteInvestment.entries.concat(b.absoluteInvestment.entries), "id"),
-        annualInflationRate: b.absoluteInvestment.annualInflationRate !== null ? b.absoluteInvestment.annualInflationRate : a.absoluteInvestment.annualInflationRate,
-        additionalGrowthRate: b.absoluteInvestment.additionalGrowthRate,
+        annualInflationRate: a.absoluteInvestment.annualInflationRate !== null ? a.absoluteInvestment.annualInflationRate : b.absoluteInvestment.annualInflationRate,
+        additionalGrowthRate: a.absoluteInvestment.additionalGrowthRate,
         calculationHistory: byId(a.absoluteInvestment.calculationHistory.concat(b.absoluteInvestment.calculationHistory), "id")
       }
     });

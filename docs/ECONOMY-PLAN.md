@@ -155,8 +155,62 @@ surgical hooks — `normalize()`, `mergeState()`, and later `renderAll()`/nav.
    transaction views; lives in the user's own backup like the rest of their
    data. Copy is scanned by test 16.7 for guilt vocabulary
    (fine/penalt/debt/owe/streak/ashamed) and must stay clean.
-8. **Backup/sync/offline** — verify export/import/sync carry the economy
-   (structurally already true; pinned by tests), sw asset list.
+8. **Backup/sync/offline** — export/import/sync carry the economy end-to-end.
+   ✔ 189/189 (regression: smoke PASS, lab 55/55, lifequest 168/168 untouched).
+
+   **Stage 8 fixes (all pinned by tests 17.x/18.x):**
+   *Import gates:* both the schema check in `importText` and the one in
+   `importData` now also accept a payload whose only extra key is a valid
+   `economy` object, so an economy-only backup restores into any install
+   (18.4b). `hasData()` counts real economy records (transactions,
+   purchases, goals, AI entries) — defaults don't count — and the inline
+   duplicate in `importData` delegates to it, so "merge into populated
+   install" is offered correctly (18.4a/b). `cloudHasLocalData()` likewise
+   counts real economy records, so a first cloud pull never discards local
+   economy data (18.6). Every economy mutation now calls `save()` (27 sites
+   previously called `save("econ")`, a no-op source tag) so wallet changes
+   mark the state dirty for cloud sync like everything else.
+   *Merge precedence (econ.js):* transactions, purchasedTime, goals, AI
+   entries, calculationHistory and wellbeing lists union by id (duplicates
+   impossible by construction); `enabled` wellbeing ORs so a merge never
+   silently switches it off. Settings and the Absolute Investment
+   inflation/growth rates are LOCAL-WINS: a stale import or remote snapshot
+   can never overwrite the user's current configuration (17.7).
+   *No duplicate rewards/purchases/refunds:* `claim(ref,kind)` idempotency,
+   deterministic `txb-`/`txr-` ids and `addTx` dup-id refusal hold through
+   merge, repeated imports and two-device conflicts — wages and bonuses pay
+   once even when claimed on both devices (17.2/17.3/17.4/17.8, 18.3).
+   Balances are always recomputed from the ledger after merge, so hostile or
+   corrupted stored balances self-heal (17.5).
+   *Privacy:* wellbeing records live in the user's own backup (their data,
+   their device) but are excluded from `reportJSON`, analytics and ordinary
+   views — pinned by 15.7/16.7/18.1b.
+   *Persistence failure:* `save()` returns false and alerts on storage
+   errors; a refused purchase never reports success and never re-renders as
+   persisted (18.9/18.9b). Nothing fails silently.
+   *Offline:* the app is zero-network by construction (18.7 scans econ.js
+   and the UI renderers for fetch/XHR/WebSocket); sw.js precaches econ.js
+   and index.html and falls back to `caches.match` offline (18.8); a second
+   JSDOM instance booted from the stored snapshot restores the economy
+   byte-exactly and navigates every economy surface with zero page errors
+   (18.10/18.10b).
+   *Storage scope:* the economy uses ONLY localStorage (`aalimTrackerV2`).
+   IndexedDB (`aalimBooks`/`aalimLabStore`) belongs to the reader/lab and
+   carries no economy data — nothing economy-related can be lost to an
+   IndexedDB failure.
+
+   **Bounded concurrency (documented limitations):** sync is last-write-wins
+   at the document level, but `cloudMergeRemote()` routes conflicting states
+   through `ECO.merge` before upload, so concurrent edits combine instead of
+   clobbering. Known bounded edge: two devices offline over the same day can
+   each compute wage top-ups from their local view of the tracker; because
+   top-up refs are deterministic (`wage:<date>:<expected>`), merging unions
+   them without double-paying, but the later-syncing device sees a one-off
+   balance jump when the other device's ledger arrives. Divergence is
+   bounded by the sync interval and always converges to the union — never to
+   duplicated or lost coins. Settings/rates resolve local-wins (see above),
+   so the device that configured last keeps its configuration until the
+   user changes it there.
 9. **Regression** — full suites + LIFEQUEST-untouched proof.
 
 ## 4. Conflicts & resolutions

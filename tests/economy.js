@@ -692,6 +692,111 @@ function memoryStorage(window) {
   }
 }
 
+/* ------------- 17. Stage 8: two-device merges, conflicts, junk (unit) */
+{
+  const A0 = () => { const e = ECO.normalize({}); e.settings.wageStartDate = "2026-01-01"; e.settings.bonusBaselineDone = true; return e; };
+
+  { /* 17.1 conflicting wallet/savings changes on two devices */
+    const A = A0(), B = A0();
+    ECO.earn(A, 100, { id: "tA1", date: "2026-11-01" }); ECO.spend(A, 30, { id: "tA2", date: "2026-11-02" }); ECO.toSavings(A, 20, { id: "tA3", date: "2026-11-03" });
+    ECO.earn(B, 50, { id: "tB1", date: "2026-11-01" }); ECO.spend(B, 10, { id: "tB2", date: "2026-11-02" });
+    const m = ECO.merge(A, B);
+    ok("17.1 conflicting changes merge to the union ledger with derived balances",
+      m.transactions.length === 5 && m.wallet.balance === 100 + 50 - 30 - 10 - 20 && m.savings.balance === 20 &&
+      m.wallet.totalEarned === 150 && m.wallet.totalSpent === 40, JSON.stringify(m.wallet));
+  }
+  { /* 17.2 duplicate transaction ids across devices */
+    const A = A0(), B = A0();
+    ECO.earn(A, 25, { id: "dup-1" }); ECO.earn(B, 25, { id: "dup-1" }); ECO.earn(B, 7, { id: "dup-2" });
+    const m = ECO.merge(A, B);
+    ok("17.2 the same transaction synced from two devices counts once", m.transactions.length === 2 && m.wallet.balance === 32);
+  }
+  { /* 17.3 same rewards claimed independently on two devices */
+    const view = { today: "2026-11-17", study: [{ date: "2026-11-17", mins: 90 }], homework: [{ id: "hwD", title: "D", status: "Done" }], progress: {}, hobbyLog: [], extraLog: [] };
+    const A = A0(), B = A0();
+    ECO.processRewards(A, view); ECO.processRewards(B, view);
+    const m = ECO.merge(A, B);
+    ECO.processRewards(m, view);
+    ok("17.3 one achievement paid once across devices (wages AND bonuses)",
+      m.wallet.balance === 30 + 5 && m.transactions.length === 2 && m.rewardClaims.length === 2, JSON.stringify(m.wallet));
+  }
+  { /* 17.4 simultaneous purchase and cancellation of one purchase */
+    const A = A0(), B = A0();
+    ECO.earn(A, 100, { id: "sA" }); ECO.earn(B, 100, { id: "sB" });
+    ECO.buy(A, "chess", 30, { id: "pt-9" });
+    ECO.buy(B, "chess", 30, { id: "pt-9" }); ECO.cancelPurchase(B, "pt-9");
+    const m = ECO.merge(A, B);
+    ok("17.4 purchase + cancellation from two devices: one spend, one refund, one record",
+      m.transactions.filter(t => t.id === "txb-pt-9").length === 1 && m.transactions.filter(t => t.id === "txr-pt-9").length === 1 &&
+      m.purchasedTime.filter(p => p.id === "pt-9").length === 1 && m.wallet.balance === 100 + 100 - 6 + 6);
+    const c = ECO.cancelPurchase(m, "pt-9");
+    const refundCount = m.transactions.filter(t => t.id === "txr-pt-9").length;
+    ok("17.4b acting on the merged record again cannot create a second refund", refundCount === 1 && (c.why === "already-cancelled" || c.ok));
+  }
+  { /* 17.5 hostile stored balances lose to the ledger */
+    const A = A0(), B = A0();
+    ECO.earn(A, 40, { id: "hA" }); A.wallet.balance = 999999; A.savings.balance = -12345;
+    ECO.earn(B, 10, { id: "hB" });
+    const m = ECO.merge(A, B);
+    ok("17.5 merge output balances are recomputed from the ledger, never trusted from inputs",
+      m.wallet.balance === 50 && m.savings.balance === 0);
+  }
+  { /* 17.6 malformed / partial payloads */
+    const junk = [null, "junk", 42, [], { transactions: "nope", savings: 5, settings: [], absoluteInvestment: { entries: {} }, wellbeing: { habitLog: "x", milestones: null }, rewardClaims: [{ ref: "", kind: "" }], purchasedTime: [null, { id: "" }] }];
+    let allOk = true;
+    junk.forEach(j => { try { const n = ECO.normalize(j); if (!n || !Array.isArray(n.transactions) || !n.settings || typeof n.wallet.balance !== "number" || !n.wellbeing || !Array.isArray(n.wellbeing.habitLog)) allOk = false; } catch (err) { allOk = false; } });
+    ok("17.6 malformed and partial payloads normalize to the full safe shape without throwing", allOk);
+    const healthy = A0(); ECO.earn(healthy, 30, { id: "ok1" }); ECO.buy(healthy, "reading", 15);
+    const m = ECO.merge(healthy, ECO.normalize(junk[4]));
+    ok("17.6b merging junk INTO a healthy state never corrupts it", m.wallet.balance === healthy.wallet.balance && m.transactions.length === healthy.transactions.length && m.purchasedTime.length === 1);
+    const m2 = ECO.merge(ECO.normalize(junk[4]), healthy);
+    ok("17.6c merging a healthy state into junk rebuilds it fully", m2.wallet.balance === healthy.wallet.balance && m2.transactions.length === healthy.transactions.length);
+  }
+  { /* 17.7 older-version migration + local settings win */
+    const tuned = A0();
+    tuned.settings.wagePerHour = 35; tuned.settings.dailyCap = 250; tuned.settings.payExtraHourly = true;
+    ECO.aiSetInflation(tuned, 0.07); tuned.absoluteInvestment.additionalGrowthRate = 0.05;
+    ECO.earn(tuned, 70, { id: "tune1" });
+    const oldPayload = ECO.normalize({});                     /* pre-economy install → defaults */
+    const m = ECO.merge(tuned, oldPayload);                    /* local (a) vs stale import (b) */
+    ok("17.7 a stale payload never overwrites local rates/settings; money unions as usual",
+      m.settings.wagePerHour === 35 && m.settings.dailyCap === 250 && m.settings.payExtraHourly === true &&
+      m.absoluteInvestment.annualInflationRate === 0.07 && m.absoluteInvestment.additionalGrowthRate === 0.05 &&
+      m.wallet.balance === 70);
+    const legacyApp = ECO.normalize({ study: [{ d: "2026-01-01", mins: 30 }] });   /* v1-era state, no economy key */
+    ok("17.7b pre-economy installs gain silent zero defaults — no invented coins", legacyApp.wallet.balance === 0 && legacyApp.transactions.length === 0 && legacyApp.rewardClaims.length === 0);
+  }
+  { /* 17.8 repeated imports are idempotent everywhere */
+    const A = A0(), B = A0();
+    ECO.earn(B, 60, { id: "rB" }); ECO.buy(B, "gaming", 15, { id: "pt-r" }); ECO.addGoal(B, { id: "g-r", name: "Kit", target: 100 });
+    ECO.aiAddEntry(B, { id: "ai-r", year: 2024, category: "food", amount: 500 }); ECO.aiSnapshot(B, "snap");
+    B.wellbeing.enabled = true; ECO.wbLogHabit(B, { id: "wb-r", tag: "calm" }); ECO.wbAddMilestone(B, { id: "ms-r", title: "week" });
+    const once = ECO.merge(A, B);
+    const twice = ECO.merge(once, ECO.normalize(JSON.parse(JSON.stringify(B))));
+    const thrice = ECO.merge(twice, ECO.normalize(JSON.parse(JSON.stringify(B))));
+    const shape = x => [x.transactions.length, x.rewardClaims.length, x.purchasedTime.length, x.savings.goals.length,
+      x.absoluteInvestment.entries.length, x.absoluteInvestment.calculationHistory.length,
+      x.wellbeing.habitLog.length, x.wellbeing.milestones.length, x.wallet.balance, x.savings.balance].join(":");
+    ok("17.8 importing the same backup twice more changes nothing at all", shape(once) === shape(twice) && shape(twice) === shape(thrice), shape(once) + " vs " + shape(thrice));
+  }
+}
+
+function seededStorage(seed) {
+  return w => {
+    const store = new Map(Object.entries(seed));
+    Object.defineProperty(w, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: k => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: k => store.delete(k),
+        clear: () => store.clear(),
+        key: i => [...store.keys()][i] ?? null,
+        get length() { return store.size; }
+      }
+    });
+  };
+}
 const vc = new VirtualConsole();
 const problems = [];
 vc.on("jsdomError", e => { const m = String(e.message || e); if (!m.includes("scrollTo")) problems.push("jsdomError: " + m); });
@@ -973,9 +1078,153 @@ JSDOM.fromFile(path.resolve(ROOT, "index.html"), {
         return css.includes(".ecoPane{display:none}") && css.includes(".ecoPane.active{display:block}") && css.includes("flex-wrap:wrap") &&
                !!win.document.querySelector('meta[name="viewport"]');
       })());
+      /* ---------------- 18. Stage 8 integration: backup/import/offline */
+      const alerts = [];
+      let confirmAnswer = true, confirmCalls = 0;
+      win.alert = m => alerts.push(String(m));
+      win.confirm = () => { confirmCalls++; return confirmAnswer; };
+      const waitIO = () => new Promise(r => setTimeout(r, 120));
+      const importFile = async (json, confirmVal) => {
+        confirmAnswer = confirmVal; alerts.length = 0;
+        const f = new win.File([json], "backup.json", { type: "application/json" });
+        win.importData({ target: { files: [f], value: "x" } });
+        await waitIO();
+        return alerts.join(" | ");
+      };
+      const pre = await win.eval("JSON.stringify(state)");
+      const preEcon = JSON.parse(pre).economy;
+
+      { /* 18.1 backup payload completeness */
+        const bp = JSON.parse(await win.eval("backupPayload()"));
+        const be = bp.data.economy;
+        ok("18.1 backup carries transactions, goals, purchases, AI entries, rates, snapshots and private wellbeing",
+          bp.app === "aalim-tracker" && be.transactions.length === preEcon.transactions.length &&
+          be.savings.goals.length === preEcon.savings.goals.length &&
+          be.purchasedTime.length === preEcon.purchasedTime.length &&
+          be.purchasedTime.every(p => "status" in p && "txId" in p && "refundTxId" in p) &&
+          be.absoluteInvestment.entries.length === preEcon.absoluteInvestment.entries.length &&
+          be.absoluteInvestment.annualInflationRate === preEcon.absoluteInvestment.annualInflationRate &&
+          "calculationHistory" in be.absoluteInvestment &&
+          be.wellbeing.milestones.some(m => m.title === "IT-PRIVATE-MILESTONE"));
+        ok("18.1b privacy policy: own backups keep private records; shared reports never do",
+          !win.eval("ECO.reportJSON(state.economy)").includes("IT-PRIVATE-MILESTONE"));
+      }
+      { /* 18.2 replace-import of a full backup */
+        const msg = await importFile(pre, false);
+        ok("18.2 REPLACE import of a populated backup restores identical economy",
+          msg.includes("imported successfully") &&
+          win.eval("state.economy.wallet.balance") === preEcon.wallet.balance &&
+          win.eval("state.economy.transactions.length") === preEcon.transactions.length &&
+          win.eval("JSON.stringify(state.economy.absoluteInvestment.entries.map(x => x.id).sort())") === JSON.stringify(preEcon.absoluteInvestment.entries.map(x => x.id).sort()));
+      }
+      { /* 18.3 repeated merge-imports never duplicate */
+        const before = win.eval("[state.economy.transactions.length, state.economy.purchasedTime.length, state.economy.wallet.balance, state.economy.savings.goals.length, state.economy.rewardClaims.length].join(':')");
+        await importFile(pre, true);
+        await importFile(pre, true);
+        const after = win.eval("[state.economy.transactions.length, state.economy.purchasedTime.length, state.economy.wallet.balance, state.economy.savings.goals.length, state.economy.rewardClaims.length].join(':')");
+        ok("18.3 merging the same backup twice changes nothing (rewards, purchases, goals, balances)", before === after && confirmCalls >= 2, before + " vs " + after);
+      }
+      { /* 18.4 empty install + economy-only payload */
+        win.eval("state = normalize({}); save(); renderAll();");
+        ok("18.4a a fresh empty install reports no data (economy defaults are not records)",
+          win.eval("hasData()") === false &&
+          win.eval("(function(){ const ec = state.economy; return !((ec.transactions||[]).length || (ec.purchasedTime||[]).length || (ec.rewardClaims||[]).length || ec.savings.goals.length || ec.absoluteInvestment.entries.length); })()") === true);
+        /* note: cloudHasLocalData() also inspects non-economy KEYS whose app defaults
+           predate this feature; the economy clause itself is false on a fresh install */
+        const ecoOnly = JSON.stringify({ app: "aalim-tracker", v: 2, data: { economy: preEcon } });
+        const msg = await importFile(ecoOnly, false);
+        ok("18.4b an economy-only backup imports into an empty install (schema accepted, records restored)",
+          msg.includes("imported successfully") &&
+          win.eval("state.economy.wallet.balance") === preEcon.wallet.balance &&
+          win.eval("state.economy.transactions.length") === preEcon.transactions.length &&
+          win.eval("hasData()") === true && win.eval("cloudHasLocalData()") === true);
+        await importFile(pre, false);                         /* restore the rich state for later tests */
+        ok("18.4c the rich backup re-imports cleanly afterwards", win.eval("state.economy.wallet.balance") === preEcon.wallet.balance);
+      }
+      { /* 18.5 malformed imports */
+        const bal = win.eval("state.economy.wallet.balance");
+        const msg1 = await importFile("{oops not json", true);
+        const msg2 = await importFile(JSON.stringify({ nonsense: 1 }), true);
+        const msg3 = await importFile(JSON.stringify([]), true);
+        ok("18.5 malformed and foreign payloads are refused with zero changes",
+          [msg1, msg2, msg3].every(m => m.includes("Invalid tracker JSON")) &&
+          win.eval("state.economy.wallet.balance") === bal &&
+          win.eval("state.economy.transactions.length") === preEcon.transactions.length);
+      }
+      { /* 18.6 cloud-merge expression on a divergent remote */
+        const remote = JSON.parse(pre);
+        remote.economy.transactions.push({ id: "remote-only-tx", type: "earn", amount: 33, date: "2026-11-20", ref: "remote", source: "study", note: "other device", ts: Date.now() });
+        const out1 = win.eval(`(function(){ const m = normalize(mergeState(state, normalize(${JSON.stringify(remote)}))); return [m.economy.wallet.balance, m.economy.transactions.length].join(":"); })()`);
+        const out2 = win.eval(`(function(){ const m = normalize(mergeState(state, normalize(${JSON.stringify(remote)}))); const m2 = normalize(mergeState(m, normalize(${JSON.stringify(remote)}))); return [m2.economy.wallet.balance, m2.economy.transactions.length].join(":"); })()`);
+        const [bal, n] = out1.split(":").map(Number);
+        ok("18.6 the exact cloudMergeRemote expression unions a divergent device and re-running is stable",
+          bal === preEcon.wallet.balance + 33 && n === preEcon.transactions.length + 1 && out2 === out1, out1 + " / " + out2);
+      }
+      { /* 18.7 offline guarantees: zero network in economy code */
+        const econSrc = fs.readFileSync(path.join(ROOT, "econ.js"), "utf8");
+        const uiSrc = await win.eval("[ecoTick,renderEconomy,renderEcoOverview,renderEcoEarn,renderMarketplace,renderSavings,renderEcoAnalytics,renderWellbeing,renderAbsInvest].map(f => f.toString()).join('')");
+        ok("18.7 no economy code path touches the network (fetch/XHR/sendBeacon/importScripts)",
+          !/fetch\(|XMLHttpRequest|sendBeacon|importScripts/.test(econSrc) && !/fetch\(|XMLHttpRequest|sendBeacon/.test(uiSrc));
+      }
+      { /* 18.8 service worker caches the economy */
+        const swSrc = fs.readFileSync(path.join(ROOT, "sw.js"), "utf8");
+        ok("18.8 sw.js precaches econ.js + index.html and falls back to cache offline",
+          swSrc.includes('"econ.js"') && swSrc.includes('"index.html"') && /caches\.match/.test(swSrc) && /const CACHE\s*=/.test(swSrc));
+      }
+      { /* 18.9 storage failure is surfaced, never reported as success */
+        const origSet = win.localStorage.setItem;
+        win.localStorage.setItem = () => { throw new Error("QuotaExceededError"); };
+        alerts.length = 0;
+        const saved = win.eval("save()");
+        const failedAlert = alerts.some(m => /could not save/i.test(m));
+        alerts.length = 0;
+        const rowsBefore = win.eval("document.querySelectorAll('#ecoPurchases tbody tr').length");
+        win.eval(`document.querySelector('#ecoMarket [data-buy="reading"][data-mins="15"]').dispatchEvent(new Event('click',{bubbles:true}));`);
+        const buyAlert = alerts.some(m => /could not save/i.test(m));
+        const successAlert = alerts.some(m => /success/i.test(m));
+        const rowsAfter = win.eval("document.querySelectorAll('#ecoPurchases tbody tr').length");
+        win.localStorage.setItem = origSet;
+        ok("18.9 save() returns false and alerts when storage fails; a purchase never reports success and never re-renders as persisted",
+          saved === false && failedAlert && buyAlert && !successAlert && rowsAfter === rowsBefore, JSON.stringify({ saved, failedAlert, buyAlert, successAlert, rowsBefore, rowsAfter }));
+        ok("18.9b after storage recovers, saving works again", win.eval("save()") === true);
+      }
+
+      /* 18.10 offline reload: a SECOND app instance boots from the stored snapshot */
+      const snap = {};
+      for (let i = 0; i < win.localStorage.length; i++) { const k = win.localStorage.key(i); snap[k] = win.localStorage.getItem(k); }
+      const vc2 = new VirtualConsole();
+      const problems2 = [];
+      vc2.on("jsdomError", e => { const m = String(e.message || e); if (!m.includes("scrollTo")) problems2.push("jsdomError: " + m); });
+      vc2.on("error", (...a) => problems2.push("console.error: " + a.join(" ")));
+      const w2 = await JSDOM.fromFile(path.resolve(ROOT, "index.html"), {
+        runScripts: "dangerously", resources: "usable", pretendToBeVisual: true,
+        beforeParse: seededStorage(snap), virtualConsole: vc2
+      });
+      await new Promise(r => setTimeout(r, 1400));
+      try {
+        const e2 = JSON.parse(w2.window.eval("JSON.stringify(state.economy)"));
+        const stored = JSON.parse(snap["aalimTrackerV2"]).economy;
+        ok("18.10 offline reload restores the economy exactly (balances, ledger, purchases, goals, AI, wellbeing)",
+          e2.wallet.balance === stored.wallet.balance &&
+          e2.transactions.length === stored.transactions.length &&
+          e2.transactions.every((t, i) => t.id === stored.transactions[i].id && t.amount === stored.transactions[i].amount) &&
+          e2.purchasedTime.length === stored.purchasedTime.length &&
+          e2.savings.goals.length === stored.savings.goals.length &&
+          e2.absoluteInvestment.entries.length === stored.absoluteInvestment.entries.length &&
+          e2.wellbeing.milestones.length === stored.wellbeing.milestones.length);
+        w2.window.eval("showPage('economy'); renderAll();");
+        const navOk = w2.window.eval("document.querySelectorAll('#nav button').length") > 10;
+        const tabsOk = w2.window.eval("[...document.querySelectorAll('#ecoTabs [role=tab]')].map(b=>b.textContent.trim()).join('|')") === "Overview|Earn|Marketplace|Bank|Analytics|Absolute Investment";
+        w2.window.eval("switchEcoTab('ai');");
+        const aiOk = w2.window.eval("document.getElementById('ecoPane-ai').contains(document.getElementById('aiTotals')) && document.getElementById('aiTotals').textContent.includes('original cumulative')");
+        w2.window.eval("showPage('absinvest');");
+        const homeOk = w2.window.eval("document.getElementById('absinvest').contains(document.getElementById('aiTotals'))");
+        const walletOk = w2.window.eval("showPage('economy'); switchEcoTab('overview'); document.getElementById('ecoWallet').textContent.includes('coins available')");
+        ok("18.10b the reloaded instance navigates every economy surface with zero page errors", navOk && tabsOk && aiOk && homeOk && walletOk && problems2.length === 0, problems2.slice(0, 2).join(" / "));
+      } finally { w2.window.close(); }
       ok("6.9 no page errors during boot and economy rendering", problems.length === 0, problems.slice(0, 3).join(" / "));
     } catch (e) {
-      ok("integration harness", false, String(e && e.message));
+      ok("integration harness", false, String(e && e.stack || e).split("\n").slice(0, 4).join(" | "));
     }
     const fails = results.filter(r => r.startsWith("FAIL"));
     console.log(results.join("\n"));

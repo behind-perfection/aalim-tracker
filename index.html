@@ -1408,7 +1408,7 @@ function lastExported() {
         return 0;
     }
 }
-function hasData() { return state.study.length + state.tasks.length + state.extra.length + state.exams.length + Object.keys(state.progress).length > 0; }
+function hasData() { const ec = state.economy; const econ = ec ? (ec.transactions || []).length + (ec.purchasedTime || []).length + (ec.savings.goals || []).length + (ec.absoluteInvestment.entries || []).length : 0; return state.study.length + state.tasks.length + state.extra.length + state.exams.length + Object.keys(state.progress).length + econ > 0; }
 function canFS() { return typeof window.showSaveFilePicker === "function" && typeof window.showOpenFilePicker === "function"; }
 function syncMark() {
     const m = syncMeta();
@@ -1660,7 +1660,7 @@ function importText(text) {
         let inc = JSON.parse(text);
         if (inc && inc.app === "aalim-tracker" && inc.data)
             { restoreFiles(inc.files); inc = inc.data; }
-        if (!inc || typeof inc !== "object" || Array.isArray(inc) || !KEYS.some(k => inc[k]))
+        if (!inc || typeof inc !== "object" || Array.isArray(inc) || (!KEYS.some(k => inc[k]) && !(inc.economy && typeof inc.economy === "object")))
             throw new Error("schema");
         const n = normalize(inc), merge = hasData() && confirm("You already have data here.\nOK = MERGE the imported data into it\nCancel = REPLACE everything with the imported data");
         state = merge ? mergeState(state, n) : n;
@@ -1690,6 +1690,9 @@ function cloudMetaRead() {
     catch (_) { return {}; }
 }
 function cloudHasLocalData() {
+    const ec = state.economy;
+    if (ec && ((ec.transactions || []).length || (ec.purchasedTime || []).length || (ec.rewardClaims || []).length || (ec.savings.goals || []).length || (ec.absoluteInvestment.entries || []).length || (ec.wellbeing.habitLog || []).length || (ec.wellbeing.milestones || []).length || (ec.wellbeing.screenGoals || []).length || (ec.wellbeing.focusLog || []).length))
+        return true;
     return KEYS.some(k => {
         const v = state[k];
         if (Array.isArray(v)) return v.length > 0;
@@ -4267,9 +4270,9 @@ function importData(e) {
             let inc = JSON.parse(r.result);
             if (inc && inc.app === "aalim-tracker" && inc.data)
                 { restoreFiles(inc.files); inc = inc.data; }
-            if (!inc || typeof inc !== "object" || Array.isArray(inc) || !KEYS.some(k => inc[k]))
+            if (!inc || typeof inc !== "object" || Array.isArray(inc) || (!KEYS.some(k => inc[k]) && !(inc.economy && typeof inc.economy === "object")))
                 throw new Error("schema");
-            const n = normalize(inc), has = state.study.length + state.tasks.length + state.extra.length + state.exams.length + Object.keys(state.progress).length > 0;
+            const n = normalize(inc), has = hasData();
             const merge = has && confirm("You already have data here.\nOK = MERGE the imported data into it\nCancel = REPLACE everything with the imported file");
             state = merge ? mergeState(state, n) : n;
             save();
@@ -5322,7 +5325,7 @@ function ecoTick() {
     if (!window.ECO || !state.economy) return;
     const view = { today: today(), study: state.study, homework: state.homework, progress: state.progress, hobbyLog: state.hobbyLog, extraLog: state.extraLog };
     const r = ECO.processRewards(state.economy, view);
-    if (r && r.changed) save("econ");
+    if (r && r.changed) save();
 }
 let ecoEditGoal = null;
 function renderSavings() {
@@ -5342,7 +5345,7 @@ function renderSavings() {
             ? ECO.toSavings(state.economy, amt, { source: "savings", note: "Saved from wallet" })
             : ECO.fromSavings(state.economy, amt, { source: "savings", note: "Taken back to wallet" });
         if (!r.ok) { alert(ecoWhy(r)); return; }
-        if (!save("econ")) return;
+        if (!save()) return;
         renderEconomy();
     }));
     const editing = ecoEditGoal && e.savings.goals.some(g => g.id === ecoEditGoal) ? ecoEditGoal : null;
@@ -5375,21 +5378,21 @@ function renderSavings() {
         const target = Number(G.querySelector(`[data-gedit-id="${gid}"][data-gedit="target"]`).value);
         const r = ECO.editGoal(state.economy, gid, { name, target });
         if (!r.ok) { alert(ecoWhy(r)); return; }
-        ecoEditGoal = null; save("econ"); renderEconomy();
+        ecoEditGoal = null; save(); renderEconomy();
     }));
     G.querySelectorAll("[data-gcon]").forEach(b => b.addEventListener("click", () => {
         const gid = b.dataset.gcon;
         const amt = Math.max(0, Math.round(Number(G.querySelector(`[data-goal-amt="${gid}"]`).value) || 0));
         const r = ECO.contribute(state.economy, gid, amt);
         if (!r.ok) { alert(ecoWhy(r)); return; }
-        save("econ"); renderEconomy();
+        save(); renderEconomy();
     }));
     G.querySelectorAll("[data-gwd]").forEach(b => b.addEventListener("click", () => {
         const gid = b.dataset.gwd;
         const amt = Math.max(0, Math.round(Number(G.querySelector(`[data-goal-amt="${gid}"]`).value) || 0));
         const r = ECO.withdrawFromGoal(state.economy, gid, amt);
         if (!r.ok) { alert(ecoWhy(r)); return; }
-        save("econ"); renderEconomy();
+        save(); renderEconomy();
     }));
     G.querySelectorAll("[data-gdel]").forEach(b => b.addEventListener("click", () => {
         const gid = b.dataset.gdel, v = ECO.goalView(state.economy, ECO.findGoal(state.economy, gid) || {});
@@ -5397,12 +5400,12 @@ function renderSavings() {
         const r = ECO.deleteGoal(state.economy, gid);
         if (!r.ok) { alert(ecoWhy(r)); return; }
         if (ecoEditGoal === gid) ecoEditGoal = null;
-        save("econ"); renderEconomy();
+        save(); renderEconomy();
     }));
     $("ecoAddGoal").addEventListener("click", () => {
         const r = ECO.addGoal(state.economy, { name: $("ecoGoalName").value, target: Number($("ecoGoalTarget").value) });
         if (!r.ok) { alert(ecoWhy(r)); return; }
-        save("econ"); renderEconomy();
+        save(); renderEconomy();
     });
     const hist = e.transactions.filter(t => t.type === "save" || t.type === "withdraw").sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 100);
     $("ecoSavHistory").innerHTML = hist.length ? `<table class="tbl"><thead><tr><th>Date</th><th>Direction</th><th>Note</th><th>Goal / ref</th><th style="text-align:right">Amount</th></tr></thead><tbody>${hist.map(t => {
@@ -5455,40 +5458,40 @@ function renderMarketplace() {
     $("ecoMarket").querySelectorAll("[data-buy]").forEach(btn => btn.addEventListener("click", () => {
         const r = ECO.buy(state.economy, btn.dataset.buy, Number(btn.dataset.mins));
         if (!r.ok) { alert(ecoWhy(r)); return; }
-        if (!save("econ")) return;
+        if (!save()) return;
         renderEconomy();
     }));
     $("ecoMarket").querySelectorAll("[data-cat-price]").forEach(inp => inp.addEventListener("change", () => {
         const r = ECO.setCatalogPrice(state.economy, inp.dataset.catPrice, Number(inp.value));
         if (!r.ok) { alert(ecoWhy(r)); renderEconomy(); return; }
-        save("econ"); renderEconomy();
+        save(); renderEconomy();
     }));
     $("ecoMarket").querySelectorAll("[data-cat-limit]").forEach(inp => inp.addEventListener("change", () => {
         ECO.setCatalogLimit(state.economy, inp.dataset.catLimit, inp.value === "" ? null : Number(inp.value));
-        save("econ"); renderEconomy();
+        save(); renderEconomy();
     }));
     $("ecoAddAct").addEventListener("click", () => {
         const r = ECO.addActivity(state.economy, { name: $("ecoNewAct").value, price15: Number($("ecoNewPrice").value) || 3 });
         if (!r.ok) { alert(ecoWhy(r)); return; }
-        save("econ"); renderEconomy();
+        save(); renderEconomy();
     });
     $("ecoResetCat").addEventListener("click", () => {
         if (!confirm("Reset all activity prices and limits to the defaults? Purchases already made keep their records.")) return;
-        ECO.resetCatalog(state.economy); save("econ"); renderEconomy();
+        ECO.resetCatalog(state.economy); save(); renderEconomy();
     });
-    $("ecoRefundFlag").addEventListener("change", () => { e.settings.refundPending = $("ecoRefundFlag").checked; save("econ"); });
+    $("ecoRefundFlag").addEventListener("change", () => { e.settings.refundPending = $("ecoRefundFlag").checked; save(); });
     const ps = e.purchasedTime.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 100);
     const ST = { pending: "⏳ pending", active: "▶ active", done: "✔ done", cancelled: "✖ cancelled" };
     $("ecoPurchases").innerHTML = ps.length ? `<table class="tbl"><thead><tr><th>Activity</th><th>Date</th><th>Minutes</th><th>Cost</th><th>Status</th><th></th></tr></thead><tbody>${ps.map(p => `<tr>
 <td>${esc(p.name || p.activityId)}</td><td>${esc(p.date || "")}</td><td>${p.mins}</td><td>${p.status === "cancelled" && p.refundTxId ? "<s>" + p.cost + "</s> refunded" : p.cost + " 🪙"}</td><td><span class="pill">${ST[p.status] || esc(p.status)}</span></td>
 <td style="white-space:nowrap">${p.status === "pending" ? `<button type="button" class="action" data-pt-start="${esc(p.id)}">Start</button> <button type="button" class="danger" data-pt-cancel="${esc(p.id)}">Cancel + refund</button>` : p.status === "active" ? `<button type="button" class="action" data-pt-done="${esc(p.id)}">Complete</button>` : ""}</td></tr>`).join("")}</tbody></table>` : '<div class="empty">Nothing purchased yet.</div>';
-    $("ecoPurchases").querySelectorAll("[data-pt-start]").forEach(b => b.addEventListener("click", () => { const r = ECO.startPurchase(state.economy, b.dataset.ptStart); if (!r.ok) alert(ecoWhy(r)); save("econ"); renderEconomy(); }));
-    $("ecoPurchases").querySelectorAll("[data-pt-done]").forEach(b => b.addEventListener("click", () => { const r = ECO.completePurchase(state.economy, b.dataset.ptDone); if (!r.ok) alert(ecoWhy(r)); save("econ"); renderEconomy(); }));
+    $("ecoPurchases").querySelectorAll("[data-pt-start]").forEach(b => b.addEventListener("click", () => { const r = ECO.startPurchase(state.economy, b.dataset.ptStart); if (!r.ok) alert(ecoWhy(r)); save(); renderEconomy(); }));
+    $("ecoPurchases").querySelectorAll("[data-pt-done]").forEach(b => b.addEventListener("click", () => { const r = ECO.completePurchase(state.economy, b.dataset.ptDone); if (!r.ok) alert(ecoWhy(r)); save(); renderEconomy(); }));
     $("ecoPurchases").querySelectorAll("[data-pt-cancel]").forEach(b => b.addEventListener("click", () => {
         if (!confirm("Cancel this purchase? It refunds in full and can never be refunded twice.")) return;
         const r = ECO.cancelPurchase(state.economy, b.dataset.ptCancel);
         if (!r.ok) alert(ecoWhy(r));
-        save("econ"); renderEconomy();
+        save(); renderEconomy();
     }));
 }
 let ecoTab = "overview";
@@ -5568,10 +5571,10 @@ function renderEcoEarn() {
 <div class="full"><label><input type="checkbox" style="width:auto" data-eco-flag="payExtraHourly" ${st.payExtraHourly ? "checked" : ""}> Pay an hourly wage for extracurricular minutes (opt-in; off by default — sessions still earn the small bonus above)</label></div>
 <div class="full"><button type="button" class="action secondary" id="ecoBackfill">🕘 Reward my historical study days</button> <span class="muted small">Explicit one-time choice: pays past study days (from ${esc(st.wageStartDate || "the start date")} backwards) under the same daily cap. Never runs automatically.</span></div>
 </div>`;
-    $("ecoSettings").querySelectorAll("[data-eco]").forEach(inp => inp.addEventListener("change", () => { st[inp.dataset.eco] = Math.max(0, Math.round(Number(inp.value) || 0)); save("econ"); renderEconomy(); }));
-    $("ecoSettings").querySelectorAll("[data-eco-b]").forEach(inp => inp.addEventListener("change", () => { st.bonuses[inp.dataset.ecoB] = Math.max(0, Math.round(Number(inp.value) || 0)); save("econ"); renderEconomy(); }));
+    $("ecoSettings").querySelectorAll("[data-eco]").forEach(inp => inp.addEventListener("change", () => { st[inp.dataset.eco] = Math.max(0, Math.round(Number(inp.value) || 0)); save(); renderEconomy(); }));
+    $("ecoSettings").querySelectorAll("[data-eco-b]").forEach(inp => inp.addEventListener("change", () => { st.bonuses[inp.dataset.ecoB] = Math.max(0, Math.round(Number(inp.value) || 0)); save(); renderEconomy(); }));
     const flag = $("ecoSettings").querySelector("[data-eco-flag]");
-    flag.addEventListener("change", () => { st.payExtraHourly = flag.checked; save("econ"); renderEconomy(); });
+    flag.addEventListener("change", () => { st.payExtraHourly = flag.checked; save(); renderEconomy(); });
     $("ecoBackfill").addEventListener("click", () => {
         const view = { today: today(), study: state.study, hobbyLog: state.hobbyLog, extraLog: state.extraLog };
         if (!confirm("Reward historical study days? This pays your logged study from before " + (st.wageStartDate || "today") + " under the same daily cap. Each day is still paid once, never twice.")) return;
@@ -5639,7 +5642,7 @@ function renderWellbeing() {
     const box = $("ecoWellbeingBox");
     if (!wb.enabled) {
         box.innerHTML = `<p class="muted small">An optional, private space for screen-boundary goals, habit notes, focus recovery and positive milestones. It never touches your coins — nothing is ever deducted, nothing expires and nothing is judged — and it is never included in analytics or exported reports. Nothing has to be disclosed: write only what you choose, or nothing at all.</p><button type="button" class="action secondary" id="wbEnable">Enable the private wellbeing section</button>`;
-        $("wbEnable").addEventListener("click", () => { wb.enabled = true; save("econ"); renderWellbeing(); });
+        $("wbEnable").addEventListener("click", () => { wb.enabled = true; save(); renderWellbeing(); });
         return;
     }
     const sum = ECO.wbSummary(e);
@@ -5658,7 +5661,7 @@ ${wb.focusLog.length ? `<table class="tbl"><tbody>${wb.focusLog.slice(-10).rever
 ${wb.milestones.length ? wb.milestones.slice().reverse().map(m => `<div class="row"><span>${esc(m.date)} · <b>${esc(m.title)}</b></span><button type="button" class="danger" data-wbdel="milestones:${esc(m.id)}">Delete</button></div>`).join("") : '<p class="muted small">Milestones are whatever you decide deserves marking.</p>'}
 <div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><input id="wbMsTitle" placeholder="e.g. A calm week" style="max-width:260px"><button type="button" class="action secondary" id="wbMsAdd">+ Mark a milestone</button></div>
 <div class="row" style="justify-content:flex-start;margin-top:14px"><button type="button" class="action secondary" id="wbDisable">Hide this section (records are kept)</button></div>`;
-    const wbSave = () => { if (save("econ")) renderWellbeing(); };
+    const wbSave = () => { if (save()) renderWellbeing(); };
     $("wbSgAdd").addEventListener("click", () => {
         const r = ECO.wbAddScreenGoal(e, { name: $("wbSgName").value, limitMins: Number($("wbSgLimit").value) });
         if (!r.ok) { alert(ecoWhy(r)); return; }
@@ -5709,7 +5712,7 @@ function renderAbsInvest() {
         const raw = inp.value.trim();
         const r = ECO[fn](state.economy, raw === "" ? null : Number(raw) / 100);
         if (!r.ok) { alert(ecoWhy(r)); renderAbsInvest(); return; }
-        save("econ"); renderAbsInvest();
+        save(); renderAbsInvest();
     });
     setRate($("aiInflInput"), "aiSetInflation"); setRate($("aiGrowthInput"), "aiSetGrowth");
     $("aiAssump").innerHTML = `<details open><summary class="muted"><b>Calculation assumptions (always visible with the numbers)</b></summary><ul class="muted small" style="margin:8px 0 0 18px">${c.assumptions.map(a => `<li>${esc(a)}</li>`).join("")}</ul></details>`;
@@ -5726,7 +5729,7 @@ function renderAbsInvest() {
         const r = ECO.aiAddEntry(state.economy, { year: $("aiYear").value, category: $("aiCatSel").value, amount: $("aiAmt").value, status: $("aiStatus").value, desc: $("aiDesc").value, notes: $("aiNotes").value });
         if (!r.ok) { alert(ecoWhy(r)); return; }
         $("aiAmt").value = ""; $("aiDesc").value = ""; $("aiNotes").value = "";
-        save("econ"); renderAbsInvest();
+        save(); renderAbsInvest();
     });
     const CATN = id2 => (ECO.aiCat(id2) || { name: id2 }).name;
     const STP = st => st === "documented" ? '<span class="pill">📄 documented</span>' : '<span class="pill">≈ estimated</span>';
@@ -5751,14 +5754,14 @@ function renderAbsInvest() {
         E_.querySelectorAll(`[data-aiedit="${eid}"]`).forEach(inp => { patch[inp.dataset.f] = inp.value; });
         const r = ECO.aiEditEntry(state.economy, eid, patch);
         if (!r.ok) { alert(ecoWhy(r)); return; }
-        aiEditId = null; save("econ"); renderAbsInvest();
+        aiEditId = null; save(); renderAbsInvest();
     }));
     E_.querySelectorAll("[data-aidel]").forEach(b => b.addEventListener("click", () => {
         if (!confirm("Delete this entry? All totals and scenarios recalculate immediately.")) return;
         const r = ECO.aiDeleteEntry(state.economy, b.dataset.aidel);
         if (!r.ok) { alert(ecoWhy(r)); return; }
         if (aiEditId === b.dataset.aidel) aiEditId = null;
-        save("econ"); renderAbsInvest();
+        save(); renderAbsInvest();
     }));
     $("aiYears").innerHTML = c.byYear.length ? `<table class="tbl"><thead><tr><th>Year</th><th style="text-align:right">Nominal</th><th style="text-align:right">Inflation-adj.</th><th style="text-align:right">+growth</th><th style="text-align:right">doc / est</th></tr></thead><tbody>${c.byYear.map(y => `<tr><td>${y.year}</td><td style="text-align:right">${aiFmt(y.nominal)}</td><td style="text-align:right">${aiFmt(y.inflation)}</td><td style="text-align:right">${aiFmt(y.growth)}</td><td style="text-align:right" class="muted small">${aiFmt(y.documented)} / ${aiFmt(y.estimated)}</td></tr>`).join("")}</tbody></table>` : '<div class="empty">No yearly figures yet.</div>';
     $("aiCats").innerHTML = `<table class="tbl"><thead><tr><th>Category</th><th style="text-align:right">Nominal</th><th style="text-align:right">Inflation-adj.</th><th style="text-align:right">+growth</th><th style="text-align:right">doc / est</th></tr></thead><tbody>${c.byCategory.map(ct => `<tr${ct.count ? "" : ' class="muted"'}><td>${esc(ct.name)}${ct.count ? "" : " —"}</td><td style="text-align:right">${aiFmt(ct.nominal)}</td><td style="text-align:right">${aiFmt(ct.inflation)}</td><td style="text-align:right">${aiFmt(ct.growth)}</td><td style="text-align:right" class="muted small">${aiFmt(ct.documented)} / ${aiFmt(ct.estimated)}</td></tr>`).join("")}</tbody></table>`;
@@ -5780,10 +5783,10 @@ function renderAbsInvest() {
     $("aiSnapBtn").addEventListener("click", () => {
         const label = prompt("Optional label for this snapshot (can be blank):") ;
         if (label === null) return;
-        ECO.aiSnapshot(state.economy, label); save("econ"); renderAbsInvest();
+        ECO.aiSnapshot(state.economy, label); save(); renderAbsInvest();
     });
     $("aiSnaps").querySelectorAll("[data-aisnapdel]").forEach(b => b.addEventListener("click", () => {
-        ECO.aiDeleteSnapshot(state.economy, b.dataset.aisnapdel); save("econ"); renderAbsInvest();
+        ECO.aiDeleteSnapshot(state.economy, b.dataset.aisnapdel); save(); renderAbsInvest();
     }));
 }
 function renderAll() {
