@@ -5,9 +5,11 @@ They load the real files from this repository — nothing is mocked except the D
 
 ```bash
 npm i --no-save jsdom      # once
-node tests/smoke.js        # 43 checks — tracker boot, navigation, forms, animations
+node tests/smoke.js        # tracker boot, navigation, forms, animations, COMING SOON locks
+node tests/economy.js      # 190 checks — Personal Economy engine + integration
+node tests/max.js          # 88 checks — PROJECT MAX engine + integration
 node tests/lab.js          # 55 checks — Virtual Lab shell + experiment engines
-node tests/lifequest.js    # 165 checks — LIFEQUEST integration (v98+)
+node tests/lifequest.js    # 168 checks — LIFEQUEST integration (v98+)
 ```
 
 Each script exits `0` when every check passes and `1` on the first failing run, and

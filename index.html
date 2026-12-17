@@ -126,6 +126,32 @@ body.fs-open{overflow:hidden}
 .ecoTabs button[aria-selected="true"]{background:#4f7cff;color:#fff;border-color:transparent;font-weight:600}
 .ecoPane{display:none}
 .ecoPane.active{display:block}
+/* PROJECT MAX */
+.maxTabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px}
+.maxTabs button{padding:8px 14px;border-radius:10px;border:1px solid var(--border);background:transparent;color:var(--muted);cursor:pointer;font:inherit;font-size:13px}
+.maxTabs button[aria-selected="true"]{background:#4f7cff;color:#fff;border-color:transparent;font-weight:600}
+.maxPane{display:none}
+.maxPane.active{display:block}
+.maxMsgs{display:flex;flex-direction:column;gap:8px;max-height:52vh;overflow-y:auto;padding:4px}
+.maxMsg{max-width:85%;padding:9px 12px;border-radius:13px;border:1px solid var(--border);font-size:14px;line-height:1.45;white-space:pre-wrap;word-break:break-word}
+.maxMsg.user{align-self:flex-end;background:#4f7cff;color:#fff;border-color:transparent}
+.maxMsg.agent{align-self:flex-start;background:var(--card)}
+.maxMsg .who{display:block;font-size:11px;font-weight:800;opacity:.75;margin-bottom:3px}
+.maxMsg.past{border-left:3px solid #8a7dff}
+.maxMsg.future{border-left:3px solid #37b58c}
+.mxConv{display:flex;align-items:center;gap:6px;padding:7px 9px;border-radius:9px;cursor:pointer;border:1px solid transparent}
+.mxConv:hover{background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.mxConv.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.mxConv .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:13px}
+.mxItem{border:1px solid var(--border);border-radius:11px;padding:10px 12px;margin:8px 0}
+.mxItem .meta{font-size:11px;color:var(--muted);margin-bottom:4px;font-weight:700}
+.mxField{margin:10px 0}
+.mxField label{display:block;font-size:12px;font-weight:700;color:var(--muted);margin-bottom:3px}
+.mxField textarea,.mxField input{width:100%}
+.mxGroup{border:1px solid var(--border);border-radius:12px;padding:10px 14px;margin:10px 0}
+.mxGroup h3{margin:2px 0 6px;font-size:14px}
+button.sm{padding:4px 9px;font-size:12px;border-radius:8px}
+button.ghost{background:transparent;border:1px solid var(--border);color:var(--muted);cursor:pointer;border-radius:8px}
 </style>
 <!-- lifequest.css is injected by lq-boot.js only when the game is first opened -->
 </head>
@@ -483,6 +509,107 @@ body.fs-open{overflow:hidden}
 </div>
 </section>
 
+<section id="max" class="page">
+<div class="maxTabs" id="maxTabs" role="tablist" aria-label="Project MAX sections"></div>
+<div id="maxPane-chat" class="maxPane active">
+<div class="grid2" style="grid-template-columns:minmax(230px,330px) 1fr;align-items:start">
+<div class="card"><h2>💬 Conversations</h2>
+<div class="row" style="gap:6px;margin-bottom:8px"><input id="mxConvSearch" placeholder="Search conversations…" style="flex:1"><button type="button" class="primary" id="mxConvNew">＋ New</button></div>
+<label class="row" style="gap:6px;font-size:12px;color:var(--muted)"><input type="checkbox" id="mxConvArchived"> show archived</label>
+<div id="mxConvList" style="margin-top:6px"></div>
+</div>
+<div class="card"><h2 id="mxChatTitle">Project MAX</h2>
+<p class="muted small" id="mxProviderNote" style="margin-bottom:8px"></p>
+<div id="mxMessages" class="maxMsgs"></div>
+<div id="mxComposer" style="margin-top:10px">
+<textarea id="mxInput" rows="3" placeholder="Write to your agents… (you always send first — they never initiate)"></textarea>
+<div class="row" style="gap:10px;flex-wrap:wrap;margin-top:8px;align-items:center">
+<label class="muted small">Who responds:
+<select id="mxMode"><option value="past">Past Max only</option><option value="future">Future Max only</option><option value="both">Both agents</option></select>
+</label>
+<button type="button" class="primary" id="mxSend" style="margin-left:auto">Send ➤</button>
+</div>
+<p class="muted small" id="mxSendStatus" style="margin-top:6px"></p>
+</div>
+</div>
+</div>
+</div>
+<div id="maxPane-agents" class="maxPane">
+<div class="card"><h2>🎭 Agent Settings</h2>
+<p class="muted small">The structure is built-in; <b>personality is entirely your data</b>. Nothing is hardcoded — write each agent's nature here, save it, and the engine loads it dynamically. Agents can never change these settings themselves; every save is recorded in Evolution with a snapshot.</p>
+<div class="row" style="gap:8px;margin:10px 0" id="mxAgentPick"></div>
+<div id="mxAgentForm"></div>
+<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:12px">
+<button type="button" class="primary" id="mxCfgSave">💾 Save configuration</button>
+<button type="button" id="mxCfgReset">↺ Reset to blank defaults</button>
+<button type="button" id="mxCfgExport">⬇ Export this agent</button>
+<button type="button" id="mxCfgImportBtn">⬆ Import configuration…</button>
+<span class="muted small" id="mxCfgVersion"></span>
+</div>
+<input type="file" id="mxCfgFile" accept=".json,application/json" style="display:none">
+</div>
+</div>
+<div id="maxPane-memory" class="maxPane">
+<div class="card"><h2>🧠 Memory Manager</h2>
+<p class="muted small">Long-term memories are <b>separate per agent</b> and exist only after you approve them. A proposal never saves itself, and an agent can never modify its own personality through memories.</p>
+<div class="maxTabs" id="mxMemTabs" style="margin:10px 0"></div>
+<div class="row" style="gap:6px;margin-bottom:8px"><input id="mxMemSearch" placeholder="Search memories…" style="flex:1"></div>
+<div id="mxMemBody"></div>
+<div class="mxGroup"><h3>➕ Add a memory yourself</h3>
+<div class="row" style="gap:6px;flex-wrap:wrap">
+<select id="mxMemAgent" style="width:auto"><option value="past">Past Max</option><option value="future">Future Max</option></select>
+<input id="mxMemCat" placeholder="category (optional)" style="width:160px">
+<input id="mxMemText" placeholder="What should this agent remember?" style="flex:1;min-width:200px">
+<button type="button" id="mxMemAdd">Add</button>
+</div></div>
+</div>
+</div>
+<div id="maxPane-evolution" class="maxPane">
+<div class="grid2">
+<div class="card"><h2>📈 Growth</h2><div id="mxStats"></div>
+<div class="row" style="gap:6px;margin-top:10px"><input id="mxMilestone" placeholder="Record an important milestone…" style="flex:1"><button type="button" id="mxMilestoneAdd">＋ Add</button></div>
+</div>
+<div class="card"><h2>🕘 Configuration versions</h2><div id="mxCfgHist"></div></div>
+</div>
+<div class="card"><h2>🧬 Evolution timeline</h2>
+<p class="muted small">Append-only log of user-approved changes: configuration saves/resets, memory decisions, milestones. Personality never changes automatically from conversations.</p>
+<div id="mxEvents"></div>
+</div>
+</div>
+<div id="maxPane-system" class="maxPane">
+<div class="card"><h2>🔌 AI provider</h2>
+<p class="muted small">Project MAX is provider-independent. <b>Without a connected provider nothing is generated</b> — the app never pretends scripted text is AI. Requests go directly from this browser to the endpoint you configure; no API key ever ships with the app, and your key stays in this device's local storage only.</p>
+<div id="mxProviderForm"></div>
+</div>
+<div class="card"><h2>🛡 Privacy &amp; context</h2>
+<p class="muted small">Choose exactly what tracker information agents may receive as context — all off by default. MAX data itself never joins the tracker's backups, cloud-folder sync or Supabase sync; external providers only ever receive the context assembled for the reply you requested.</p>
+<div id="mxPrivacy"></div>
+<div class="row" style="gap:14px;flex-wrap:wrap;margin-top:10px;align-items:center">
+<label class="muted small">History messages per request <input type="number" id="mxHistLimit" min="1" max="200" style="width:80px"></label>
+<label class="muted small">Memories per request <input type="number" id="mxMemLimit" min="1" max="100" style="width:80px"></label>
+<label class="muted small"><input type="checkbox" id="mxSecondFirst"> in "both" mode the second agent may see the first reply</label>
+</div>
+</div>
+<div class="card"><h2>💾 MAX backup</h2>
+<p class="muted small" id="mxStorageInfo"></p>
+<div class="row" style="gap:8px;flex-wrap:wrap">
+<button type="button" id="mxExport">⬇ Export all MAX data</button>
+<button type="button" id="mxImportBtn">⬆ Import MAX backup…</button>
+<button type="button" id="mxCopy">📋 Copy data</button>
+</div>
+<input type="file" id="mxFile" accept=".json,application/json" style="display:none">
+<textarea id="mxPaste" rows="3" placeholder="…or paste a MAX backup here" style="margin-top:8px"></textarea>
+<div class="row" style="gap:10px;margin-top:6px;align-items:center"><button type="button" id="mxImportPaste">Import pasted data</button>
+<label class="muted small"><input type="checkbox" id="mxImportMerge" checked> merge (uncheck = replace everything)</label></div>
+</div>
+<div class="card"><h2 style="color:#e5484d">⚠ Delete all MAX data</h2>
+<p class="muted small">Deletes every Project MAX conversation, memory, proposal, configuration and evolution event on this device. Tracker data (study records, Economy, LIFEQUEST, Lab) is untouched. Type <b>DELETE MAX</b> to confirm.</p>
+<div class="row" style="gap:8px"><input id="mxDelConfirm" placeholder="DELETE MAX"><button type="button" id="mxDelBtn">Delete everything</button></div>
+</div>
+</div>
+</section>
+
+
 <section id="settings" class="page">
 <div class="card"><h2>🔄 App updates</h2><p class="muted">Updates install themselves in the background: when a new version is ready you get an "Update now" banner, and it auto-applies while the app is closed or in the background. This button forces a check right now.</p><div class="row" style="justify-content:flex-start"><button type="button" class="action" onclick="checkAppUpdate()">Check for updates</button> <span id="updStatus" class="muted" role="status"></span></div></div>
 <div class="card"><h2>⚙ Exam Dates & Settings</h2><p class="muted">Countdowns tick every second and show days, hours, minutes and seconds. Enter the actual date/time once your school/CBSE schedule is known.</p>
@@ -527,6 +654,7 @@ body.fs-open{overflow:hidden}
 <script>window.supabase||document.write('<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0"><\/script>')</script>
 <script src="cloud-config.js"></script>
 <script src="econ.js"></script>
+<script src="max.js"></script>
 <script>
 "use strict";
 const syllabus = {
@@ -739,7 +867,7 @@ function fxHobby(t) {
 }
 function fxStaggerInit() { document.querySelectorAll(".page").forEach(p => { p.querySelectorAll(".card").forEach((c, i) => { c.style.animationDelay = Math.min(i * 45, 360) + "ms"; }); }); }
 function initNav() {
-    const items = [["dashboard", "Dashboard"], ["today", "Today"], ["homework", "Homework"], ["syllabus", "Syllabus"], ["study", "Study Log"], ["calendar", "Calendar & Trends"], ["exams", "Exam Syllabus"], ["practice", "Practice"], ["feynman", "Feynman Lab"], ["vlab", "🧪 Virtual Lab"], ["flash", "Flashcards"], ["mistakes", "Mistakes"], ["workout", "Workout"], ["lift", "Strength Lab"], ["deen", "Deen Corner"], ["library", "Library"], ["movies", "🎬 Movies"], ["research", "🛠️ Projects"], ["biz", "Business"], ["report", "Weekly Report"], ["tasks", "Goals"], ["extra", "Extra-Curriculars"], ["hof", "Hall of Fame"], ["analytics", "Analytics"], ["economy", "💰 Economy"], ["absinvest", "Absolute Investment"], ["settings", "Settings"]];
+    const items = [["dashboard", "Dashboard"], ["today", "Today"], ["homework", "Homework"], ["syllabus", "Syllabus"], ["study", "Study Log"], ["calendar", "Calendar & Trends"], ["exams", "Exam Syllabus"], ["practice", "Practice"], ["feynman", "Feynman Lab"], ["vlab", "🧪 Virtual Lab"], ["flash", "Flashcards"], ["mistakes", "Mistakes"], ["workout", "Workout"], ["lift", "Strength Lab"], ["deen", "Deen Corner"], ["library", "Library"], ["movies", "🎬 Movies"], ["research", "🛠️ Projects"], ["biz", "Business"], ["report", "Weekly Report"], ["tasks", "Goals"], ["extra", "Extra-Curriculars"], ["hof", "Hall of Fame"], ["analytics", "Analytics"], ["economy", "💰 Economy"], ["absinvest", "Absolute Investment"], ["max", "\U0001F916 Project MAX"], ["settings", "Settings"]];
     $("nav").innerHTML = items.map(([id, label]) => `<button type="button" data-page="${id}" onclick="showPage('${id}')">${label}</button>`).join("");
     document.querySelector('nav button').classList.add('active');
 }
@@ -4959,7 +5087,7 @@ const HUBS = [
     { id: "study", ic: "📖", l: "Study", k: "2", pages: [["study", "Study Log"], ["syllabus", "Syllabus"], ["exams", "Exams"], ["homework", "Homework"], ["practice", "Practice"], ["paper", "Past Papers"]] },
     { id: "revise", ic: "🧠", l: "Revise", k: "3", pages: [["flash", "Flashcards"], ["mistakes", "Mistakes"], ["feynman", "Feynman Lab"]] },
     { id: "create", ic: "🛠️", l: "Create", k: "4", pages: [["research", "Projects"], ["library", "Library"], ["movies", "Movies"], ["biz", "Business"]] },
-    { id: "progress", ic: "📊", l: "Progress", k: "5", pages: [["analytics", "Analytics"], ["economy", "Economy"], ["absinvest", "Absolute Investment"], ["report", "Weekly Report"], ["tasks", "Goals"], ["review", "Weekly Review"], ["hof", "Hall of Fame"]] },
+    { id: "progress", ic: "📊", l: "Progress", k: "5", pages: [["analytics", "Analytics"], ["economy", "Economy"], ["absinvest", "Absolute Investment"], ["max", "Project MAX"], ["report", "Weekly Report"], ["tasks", "Goals"], ["review", "Weekly Review"], ["hof", "Hall of Fame"]] },
     { id: "life", ic: "💪", l: "Life", k: "6", pages: [["workout", "Workout"], ["lift", "Strength Lab"], ["deen", "Deen Corner"], ["extra", "Extra-Curriculars"]] },
     { id: "lab", ic: "🧪", l: "Virtual Lab", k: "7", lock: LAB_LOCKED, pages: [["vlab", "Virtual Lab"]] },
     { id: "set", ic: "⚙️", l: "Settings", k: "8", pages: [["settings", "Settings"]] }
@@ -5834,8 +5962,420 @@ function renderAbsInvest() {
         ECO.aiDeleteSnapshot(state.economy, b.dataset.aisnapdel); save(); renderAbsInvest();
     }));
 }
+/* ============================ PROJECT MAX UI ============================
+   Renderer for the MAX page (five internal tabs). All intelligence lives in
+   max.js (MAX global); this layer only draws state and forwards user actions.
+   The user always initiates; agents never act on their own. */
+let maxState = null;
+let mxTab = "chat";
+let mxConvId = null;          /* open conversation */
+let mxAgentSel = "past";      /* agent being configured */
+let mxMemTab = "past";        /* memory manager sub-tab: past | future | pending */
+let mxBusy = false;           /* a provider request is in flight */
+const MX_TABS = [["chat", "Conversations"], ["agents", "Agent Settings"], ["memory", "Memory Manager"], ["evolution", "Evolution"], ["system", "System"]];
+const mxStamp = ts => { try { return new Date(ts).toLocaleString(); } catch (e) { return ""; } };
+
+function mxSave() {
+    const okp = MAX.persist(maxState);
+    if (!okp) alert("Project MAX could not save to this device's storage (it may be full or blocked). The last change is NOT persisted.");
+    return okp;
+}
+function mxDownload(name, text) {
+    try {
+        if (!URL.createObjectURL) throw new Error("no object URLs");
+        const b = new Blob([text], { type: "application/json" }), a = document.createElement("a");
+        a.href = URL.createObjectURL(b); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    } catch (e) { alert("Download is unavailable here — use 📋 Copy data instead."); }
+}
+
+/* ------------------------------------------------------------- dispatcher */
+function renderMaxTabs() {
+    $("maxTabs").innerHTML = MX_TABS.map(([t, label]) => `<button type="button" role="tab" data-maxtab="${t}" aria-selected="${mxTab === t}">${label}</button>`).join("");
+    $("maxTabs").querySelectorAll("[data-maxtab]").forEach(b => b.addEventListener("click", () => switchMaxTab(b.dataset.maxtab)));
+}
+function switchMaxTab(t) {
+    mxTab = t;
+    MX_TABS.forEach(([id]) => { const p = $("maxPane-" + id); if (p) p.classList.toggle("active", id === t); });
+    renderMax(true);
+}
+function renderMax(force) {
+    if (!maxState) return;
+    renderMaxTabs();
+    const active = $("max").classList.contains("active");
+    if (!active && !force) return;                    /* keep global renderAll cheap */
+    if (mxTab === "chat") renderMxChat();
+    else if (mxTab === "agents") renderMxAgents();
+    else if (mxTab === "memory") renderMxMemory();
+    else if (mxTab === "evolution") renderMxEvolution();
+    else if (mxTab === "system") renderMxSystem();
+}
+
+/* ------------------------------------------------------------- chat pane */
+function renderMxChat() {
+    const prov = MAX.providerOf(maxState);
+    $("mxProviderNote").textContent = prov.id === "none" || !prov.configured
+        ? "🔌 " + prov.why
+        : "Connected provider: " + prov.label + " — replies are generated by that external service using only the context assembled for your request.";
+    const q = $("mxConvSearch").value || "", showArch = $("mxConvArchived").checked;
+    const convs = MAX.listConversations(maxState, { q, includeArchived: showArch });
+    $("mxConvList").innerHTML = convs.length ? convs.map(c => `
+        <div class="mxConv ${c.id === mxConvId ? "on" : ""}" data-conv="${esc(c.id)}">
+            <span class="t">${esc(c.title)}${c.archived ? " 🗄" : ""}</span>
+            <span class="muted small">${c.messages.length}</span>
+            <button type="button" class="ghost sm" data-crename="${esc(c.id)}" title="Rename">✎</button>
+            <button type="button" class="ghost sm" data-carch="${esc(c.id)}" title="${c.archived ? "Unarchive" : "Archive"}">${c.archived ? "↩" : "🗄"}</button>
+            <button type="button" class="ghost sm" data-cdel="${esc(c.id)}" title="Delete">✕</button>
+        </div>`).join("") : '<p class="muted small">No conversations yet. Start one with ＋ New — you always send the first message.</p>';
+    $("mxConvList").querySelectorAll("[data-conv]").forEach(el => el.addEventListener("click", ev => {
+        if (ev.target.closest("button")) return;
+        mxConvId = el.dataset.conv; renderMxChat();
+    }));
+    $("mxConvList").querySelectorAll("[data-crename]").forEach(b => b.addEventListener("click", () => {
+        const c = MAX.getConversation(maxState, b.dataset.crename); if (!c) return;
+        const t = prompt("Rename conversation:", c.title); if (t === null) return;
+        MAX.renameConversation(maxState, c.id, t); mxSave(); renderMxChat();
+    }));
+    $("mxConvList").querySelectorAll("[data-carch]").forEach(b => b.addEventListener("click", () => {
+        const c = MAX.getConversation(maxState, b.dataset.carch); if (!c) return;
+        MAX.setArchived(maxState, c.id, !c.archived); mxSave(); renderMxChat();
+    }));
+    $("mxConvList").querySelectorAll("[data-cdel]").forEach(b => b.addEventListener("click", () => {
+        const c = MAX.getConversation(maxState, b.dataset.cdel); if (!c) return;
+        if (!confirm('Delete "' + c.title + '" and all its messages? This cannot be undone.')) return;
+        MAX.deleteConversation(maxState, c.id);
+        if (mxConvId === c.id) mxConvId = null;
+        mxSave(); renderMxChat();
+    }));
+
+    const conv = mxConvId ? MAX.getConversation(maxState, mxConvId) : null;
+    $("mxChatTitle").textContent = conv ? conv.title : "Project MAX";
+    $("mxComposer").style.display = conv ? "" : "none";
+    const box = $("mxMessages");
+    if (!conv) {
+        box.innerHTML = '<p class="muted small">Select or create a conversation. Two agents, one decision-maker: you choose who answers each time, and nothing is sent to any AI service until a provider is connected by you.</p>';
+    } else {
+        box.innerHTML = conv.messages.length ? conv.messages.map(msg => {
+            if (msg.role === "user") return `<div class="maxMsg user"><span class="who">You</span>${esc(msg.text)}</div>`;
+            const nm = esc(MAX.agentName(maxState, msg.agent));
+            return `<div class="maxMsg agent ${msg.agent}"><span class="who">🤖 ${nm}</span>${esc(msg.text)}</div>`;
+        }).join("") : '<p class="muted small">No messages yet — write the first one below.</p>';
+        box.scrollTop = box.scrollHeight;
+    }
+    $("mxMode").value = maxState.prefs.respondMode;
+    $("mxSend").disabled = mxBusy || !conv;
+    $("mxSend").textContent = mxBusy ? "Waiting for provider…" : "Send ➤";
+}
+function mxSend() {
+    const conv = mxConvId ? MAX.getConversation(maxState, mxConvId) : null;
+    if (!conv || mxBusy) return;
+    const text = $("mxInput").value.trim();
+    if (!text) return;
+    maxState.prefs.respondMode = $("mxMode").value === "past" || $("mxMode").value === "future" ? $("mxMode").value : "both";
+    MAX.addMessage(maxState, conv.id, { role: "user", text });
+    $("mxInput").value = "";
+    if (!mxSave()) { renderMxChat(); return; }
+    renderMxChat();
+    const prov = MAX.providerOf(maxState);
+    if (!prov.send || !prov.configured) {
+        $("mxSendStatus").textContent = "Your message is saved. No AI provider is connected, so no reply was generated — connect one in the System tab (nothing is faked).";
+        return;
+    }
+    mxBusy = true; renderMxChat();
+    $("mxSendStatus").textContent = "Request sent to " + prov.label + "…";
+    MAX.reply(maxState, conv.id).then(r => {
+        mxBusy = false;
+        if (!r.ok) $("mxSendStatus").textContent = "Reply failed (" + (r.why === "provider-error" ? r.error : r.why) + "). Your message is kept; nothing was lost." + (r.replies && r.replies.length ? " The first agent's reply was saved before the failure." : "");
+        else $("mxSendStatus").textContent = r.replies.map(x => x.name).join(" and ") + " replied.";
+        mxSave(); renderMxChat();
+        /* agents may surface memory proposals inside their replies */
+        mxHarvestProposals(r.replies || []);
+    }).catch(e => { mxBusy = false; $("mxSendStatus").textContent = "Reply failed: " + (e && e.message || e); renderMxChat(); });
+}
+/* If a reply explicitly asks to remember something ("[memory: text]"), turn it
+   into a PENDING proposal — never into a stored memory. */
+function mxHarvestProposals(replies) {
+    let found = 0;
+    replies.forEach(r => {
+        const re = /\[memory:\s*([^\]]+)\]/g; let mm;
+        while ((mm = re.exec(r.text)) !== null) { if (MAX.propose(maxState, r.agent, mm[1].trim(), "from-conversation")) found++; }
+    });
+    if (found) { mxSave(); alert(found + " memory proposal" + (found > 1 ? "s" : "") + " added — review them in the Memory Manager. Nothing is stored until you approve."); }
+}
+
+/* ----------------------------------------------------------- agents pane */
+function renderMxAgents() {
+    $("mxAgentPick").innerHTML = MAX.AGENT_IDS.map(id => {
+        const a = MAX.getAgent(maxState, id);
+        return `<button type="button" class="${id === mxAgentSel ? "primary" : ""}" data-ag="${id}">🤖 ${esc(a.config.identity.name)} <span class="muted small">(v${a.configVersion})</span></button>`;
+    }).join("");
+    $("mxAgentPick").querySelectorAll("[data-ag]").forEach(b => b.addEventListener("click", () => { mxAgentSel = b.dataset.ag; renderMxAgents(); }));
+    const a = MAX.getAgent(maxState, mxAgentSel);
+    $("mxAgentForm").innerHTML = MAX.CONFIG_GROUPS.map(g => `
+        <div class="mxGroup" data-grp="${g.id}"><h3>${esc(g.label)}</h3>
+        ${g.fields.map(([fid, label]) => `
+            <div class="mxField"><label>${esc(label)}</label>
+            ${fid === "name"
+                ? `<input data-cfg="${g.id}.${fid}" value="${esc(a.config[g.id][fid])}" maxlength="60">`
+                : `<textarea data-cfg="${g.id}.${fid}" rows="2">${esc(a.config[g.id][fid])}</textarea>`}
+            </div>`).join("")}
+        </div>`).join("");
+    $("mxCfgVersion").textContent = "Saved version: v" + a.configVersion + " — every save is snapshotted in Evolution.";
+}
+function mxReadForm() {
+    const cfg = {};
+    document.querySelectorAll("#mxAgentForm [data-cfg]").forEach(el => {
+        const [g, f] = el.dataset.cfg.split(".");
+        (cfg[g] = cfg[g] || {})[f] = el.value;
+    });
+    return cfg;
+}
+function mxCfgSave() {
+    const r = MAX.saveConfig(maxState, mxAgentSel, mxReadForm());
+    if (!r.ok) { alert("Could not save: " + r.why); return; }
+    if (mxSave()) { renderMxAgents(); renderMxChat(); }
+}
+function mxCfgReset() {
+    const a = MAX.getAgent(maxState, mxAgentSel);
+    if (!confirm('Reset "' + a.config.identity.name + '" to blank defaults? The current configuration stays recoverable from the Evolution snapshots.')) return;
+    MAX.resetConfig(maxState, mxAgentSel, false);
+    if (mxSave()) renderMxAgents();
+}
+function mxCfgImportText(text) {
+    const r = MAX.importConfig(maxState, mxAgentSel, text);
+    if (!r.ok) { alert("Import refused:\n" + r.errors.join("\n")); return; }
+    if (mxSave()) { alert("Configuration imported (now v" + r.configVersion + ")."); renderMxAgents(); renderMxChat(); }
+}
+
+/* ----------------------------------------------------------- memory pane */
+const MX_MEMTABS = [["past", "Past Max memories"], ["future", "Future Max memories"], ["pending", "Pending proposals"]];
+function renderMxMemory() {
+    $("mxMemTabs").innerHTML = MX_MEMTABS.map(([t, label]) => {
+        const n = t === "pending" ? MAX.listProposals(maxState, "pending").length : MAX.listMemories(maxState, { agent: t }).length;
+        return `<button type="button" role="tab" data-memtab="${t}" aria-selected="${mxMemTab === t}">${label} (${n})</button>`;
+    }).join("");
+    $("mxMemTabs").querySelectorAll("[data-memtab]").forEach(b => b.addEventListener("click", () => { mxMemTab = b.dataset.memtab; renderMxMemory(); }));
+    const q = $("mxMemSearch").value || "";
+    const body = $("mxMemBody");
+    if (mxMemTab === "pending") {
+        const ps = MAX.listProposals(maxState, "pending");
+        body.innerHTML = ps.length ? ps.map(p => `
+            <div class="mxItem"><div class="meta">🤖 ${esc(MAX.agentName(maxState, p.agent))} proposes · ${mxStamp(p.createdAt)}${p.category ? " · " + esc(p.category) : ""}</div>
+            <div>${esc(p.text)}</div>
+            <div class="row" style="gap:6px;margin-top:8px">
+                <button type="button" class="primary sm" data-pok="${esc(p.id)}">✔ Approve</button>
+                <button type="button" class="sm" data-pedit="${esc(p.id)}">✎ Edit &amp; approve</button>
+                <button type="button" class="sm" data-pno="${esc(p.id)}">✕ Reject</button>
+            </div></div>`).join("") : '<p class="muted small">No pending proposals. Agents can only propose — you decide what becomes permanent.</p>';
+        body.querySelectorAll("[data-pok]").forEach(b => b.addEventListener("click", () => { MAX.resolveProposal(maxState, b.dataset.pok, "approve"); mxSave(); renderMxMemory(); }));
+        body.querySelectorAll("[data-pedit]").forEach(b => b.addEventListener("click", () => {
+            const p = MAX.listProposals(maxState).find(x => x.id === b.dataset.pedit); if (!p) return;
+            const t = prompt("Edit before approving:", p.text); if (t === null) return;
+            MAX.resolveProposal(maxState, p.id, "edit", t); mxSave(); renderMxMemory();
+        }));
+        body.querySelectorAll("[data-pno]").forEach(b => b.addEventListener("click", () => { MAX.resolveProposal(maxState, b.dataset.pno, "reject"); mxSave(); renderMxMemory(); }));
+    } else {
+        const ms = MAX.listMemories(maxState, { agent: mxMemTab, q });
+        body.innerHTML = ms.length ? ms.map(mem => `
+            <div class="mxItem"><div class="meta">🤖 ${esc(MAX.agentName(maxState, mem.agent))} · ${esc(mem.category || "general")} · created ${mxStamp(mem.createdAt)}${mem.updatedAt !== mem.createdAt ? " · edited " + mxStamp(mem.updatedAt) : ""} · ${mem.source === "user" ? "added by you" : "approved from proposal"}</div>
+            <div data-mview="${esc(mem.id)}">${esc(mem.text)}</div>
+            <div class="row" style="gap:6px;margin-top:8px">
+                <button type="button" class="sm" data-medit="${esc(mem.id)}">✎ Edit</button>
+                <button type="button" class="sm" data-mdel="${esc(mem.id)}">🗑 Delete</button>
+            </div></div>`).join("") : '<p class="muted small">No memories here yet.</p>';
+        body.querySelectorAll("[data-medit]").forEach(b => b.addEventListener("click", () => {
+            const mem = MAX.listMemories(maxState).find(x => x.id === b.dataset.medit); if (!mem) return;
+            const t = prompt("Edit memory:", mem.text); if (t === null || !t.trim()) return;
+            MAX.editMemory(maxState, mem.id, t); mxSave(); renderMxMemory();
+        }));
+        body.querySelectorAll("[data-mdel]").forEach(b => b.addEventListener("click", () => {
+            if (!confirm("Delete this memory permanently?")) return;
+            MAX.deleteMemory(maxState, b.dataset.mdel); mxSave(); renderMxMemory();
+        }));
+    }
+    const sel = $("mxMemAgent");
+    sel.value = mxAgentSel === "future" ? "future" : "past";
+}
+
+/* -------------------------------------------------------- evolution pane */
+function renderMxEvolution() {
+    const st = MAX.memoryStats(maxState);
+    const aP = MAX.getAgent(maxState, "past"), aF = MAX.getAgent(maxState, "future");
+    $("mxStats").innerHTML = `
+        <div class="row" style="gap:14px;flex-wrap:wrap">
+            <span>🧠 <b>${esc(aP.config.identity.name)}</b>: ${st.past} memories · config v${aP.configVersion}</span>
+            <span>🧠 <b>${esc(aF.config.identity.name)}</b>: ${st.future} memories · config v${aF.configVersion}</span>
+            <span>⏳ ${st.pending} pending proposal${st.pending === 1 ? "" : "s"}</span>
+            <span>💬 ${maxState.conversations.length} conversation${maxState.conversations.length === 1 ? "" : "s"}</span>
+        </div>`;
+    const hist = MAX.configHistory(maxState, "past").concat(MAX.configHistory(maxState, "future"))
+        .sort((x, y) => y.at - x.at).slice(0, 20);
+    $("mxCfgHist").innerHTML = hist.length ? hist.map(ev => `
+        <div class="mxItem"><div class="meta">${mxStamp(ev.at)} · ${esc(ev.agent || "")}</div>
+        <div>${esc(ev.summary)}</div>
+        ${ev.snapshot ? `<details><summary class="muted small">view snapshot</summary><pre class="muted small" style="max-height:200px;overflow:auto">${esc(JSON.stringify(ev.snapshot, null, 1))}</pre></details>` : ""}
+        </div>`).join("") : '<p class="muted small">No configuration changes yet.</p>';
+    const evs = MAX.listEvents(maxState).slice(0, 100);
+    $("mxEvents").innerHTML = evs.length ? evs.map(ev =>
+        `<div class="mxItem"><div class="meta">${{ config: "🎭", memory: "🧠", milestone: "🏁", conversation: "💬", system: "⚙" }[ev.type] || "·"} ${mxStamp(ev.at)} · ${ev.type}${ev.agent ? " · " + esc(MAX.agentName(maxState, ev.agent)) : ""}</div><div>${esc(ev.summary)}</div></div>`
+    ).join("") : '<p class="muted small">Nothing has happened yet.</p>';
+}
+
+/* ----------------------------------------------------------- system pane */
+function renderMxSystem() {
+    const pf = maxState.prefs, po = maxState.providers.openai, prov = MAX.providerOf(maxState);
+    $("mxProviderForm").innerHTML = `
+        <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
+            <label>Provider:
+            <select id="mxProvSel" style="width:auto">
+                <option value="none" ${pf.providerId === "none" ? "selected" : ""}>None — agents cannot reply (default)</option>
+                <option value="openai" ${pf.providerId === "openai" ? "selected" : ""}>OpenAI-compatible API (cloud or local server)</option>
+            </select></label>
+            <span class="muted small" id="mxProvStatus">${esc(prov.configured ? "✔ configured" : prov.why)}</span>
+        </div>
+        <div id="mxOpenaiCfg" style="display:${pf.providerId === "openai" ? "" : "none"};margin-top:10px">
+            <div class="mxField"><label>Base URL (e.g. https://api.example.com/v1 — or a local model server)</label><input id="mxProvUrl" value="${esc(po.baseUrl)}" placeholder="https://…/v1"></div>
+            <div class="mxField"><label>Model</label><input id="mxProvModel" value="${esc(po.model)}" placeholder="model name"></div>
+            <div class="mxField"><label>API key (optional for local servers) — stored ONLY in this browser's localStorage, never in code, never synced</label><input id="mxProvKey" type="password" value="${esc(po.apiKey)}"></div>
+            <button type="button" class="primary" id="mxProvSave">💾 Save provider settings</button>
+        </div>`;
+    const sel = $("mxProvSel");
+    sel.addEventListener("change", () => {
+        maxState.prefs.providerId = sel.value;
+        if (mxSave()) renderMxSystem();
+        renderMxChat();
+    });
+    const ps = $("mxProvSave");
+    if (ps) ps.addEventListener("click", () => {
+        maxState.providers.openai.baseUrl = $("mxProvUrl").value.trim();
+        maxState.providers.openai.model = $("mxProvModel").value.trim();
+        maxState.providers.openai.apiKey = $("mxProvKey").value;
+        if (mxSave()) { renderMxSystem(); renderMxChat(); }
+    });
+    const ta = pf.trackerAccess;
+    $("mxPrivacy").innerHTML = [["study", "Study log (recent sessions & hours)"], ["homework", "Homework (counts only)"], ["goals", "Goals (titles & status)"], ["economy", "Economy (balance & recent activity)"]]
+        .map(([k, label]) => `<label class="row" style="gap:8px;margin:6px 0"><input type="checkbox" data-ta="${k}" ${ta[k] ? "checked" : ""}> ${label}</label>`).join("");
+    $("mxPrivacy").querySelectorAll("[data-ta]").forEach(cb => cb.addEventListener("change", () => {
+        maxState.prefs.trackerAccess[cb.dataset.ta] = cb.checked; mxSave();
+    }));
+    $("mxHistLimit").value = pf.historyLimit;
+    $("mxMemLimit").value = pf.memoryLimit;
+    $("mxSecondFirst").checked = !!pf.secondSeesFirst;
+    const si = MAX.storageInfo();
+    $("mxStorageInfo").innerHTML = `Stored locally under <code>${esc(si.key)}</code> — ${(si.bytes / 1024).toFixed(1)} KB on this device${si.corruptCopies ? " · " + si.corruptCopies + " quarantined corrupt copy(s) kept (never silently deleted)" : ""}. MAX data is NOT part of tracker backups or any cloud sync.`;
+}
+function mxSystemLimits() {
+    if (!maxState) return;
+    maxState.prefs.historyLimit = Math.min(200, Math.max(1, parseInt($("mxHistLimit").value, 10) || 30));
+    maxState.prefs.memoryLimit = Math.min(100, Math.max(1, parseInt($("mxMemLimit").value, 10) || 20));
+    maxState.prefs.secondSeesFirst = $("mxSecondFirst").checked;
+    mxSave();
+}
+function mxImportText(text, merge) {
+    const r = MAX.importAll(text, maxState, merge ? "merge" : "replace");
+    if (!r.ok) { alert("Import refused:\n" + r.errors.join("\n")); return false; }
+    if (!merge && !confirm("REPLACE all current MAX data with this backup?")) return false;
+    maxState = r.state;
+    mxConvId = null;
+    if (mxSave()) { alert(merge ? "Backup merged." : "Backup restored (replace)."); renderMax(true); return true; }
+    return false;
+}
+function mxDeleteAll() {
+    if ($("mxDelConfirm").value.trim() !== "DELETE MAX") { alert('Type exactly DELETE MAX to confirm.'); return; }
+    if (!confirm("Delete ALL Project MAX data on this device? Tracker data is untouched. This cannot be undone.")) return;
+    MAX.deleteAll();
+    maxState = MAX.defaultState();
+    MAX.logEvent(maxState, "system", "All MAX data deleted by the user on this device", null, null);
+    mxSave();
+    $("mxDelConfirm").value = "";
+    renderMax(true);
+}
+
+/* ------------------------------------------------------------- boot/wiring */
+function mxInit() {
+    $("mxConvNew").addEventListener("click", () => {
+        const c = MAX.createConversation(maxState, "Conversation " + (maxState.conversations.length + 1));
+        mxConvId = c.id;
+        if (mxSave()) renderMxChat();
+    });
+    ["mxConvSearch", "mxConvArchived"].forEach(id => $(id).addEventListener(id === "mxConvSearch" ? "input" : "change", () => renderMxChat()));
+    $("mxSend").addEventListener("click", mxSend);
+    $("mxInput").addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") mxSend(); });
+    $("mxMode").addEventListener("change", () => { maxState.prefs.respondMode = $("mxMode").value; mxSave(); });
+    $("mxCfgSave").addEventListener("click", mxCfgSave);
+    $("mxCfgReset").addEventListener("click", mxCfgReset);
+    $("mxCfgExport").addEventListener("click", () => mxDownload("max-agent-" + mxAgentSel + ".json", MAX.exportConfig(maxState, mxAgentSel)));
+    $("mxCfgImportBtn").addEventListener("click", () => $("mxCfgFile").click());
+    $("mxCfgFile").addEventListener("change", function () {
+        const f = this.files && this.files[0]; if (!f) return;
+        const rd = new FileReader();
+        rd.onload = () => mxCfgImportText(String(rd.result));
+        rd.readAsText(f); this.value = "";
+    });
+    $("mxMemSearch").addEventListener("input", () => renderMxMemory());
+    $("mxMemAdd").addEventListener("click", () => {
+        const t = $("mxMemText").value.trim(); if (!t) return;
+        MAX.addMemory(maxState, $("mxMemAgent").value === "future" ? "future" : "past", t, $("mxMemCat").value.trim());
+        $("mxMemText").value = ""; $("mxMemCat").value = "";
+        if (mxSave()) renderMxMemory();
+    });
+    $("mxMilestoneAdd").addEventListener("click", () => {
+        const t = $("mxMilestone").value.trim(); if (!t) return;
+        MAX.addMilestone(maxState, t); $("mxMilestone").value = "";
+        if (mxSave()) renderMxEvolution();
+    });
+    ["mxHistLimit", "mxMemLimit"].forEach(id => $(id).addEventListener("change", mxSystemLimits));
+    $("mxSecondFirst").addEventListener("change", mxSystemLimits);
+    $("mxExport").addEventListener("click", () => mxDownload("max-backup.json", MAX.exportAll(maxState)));
+    $("mxCopy").addEventListener("click", () => {
+        const t = MAX.exportAll(maxState);
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(() => alert("MAX data copied."), () => alert("Copy failed — use Export instead."));
+        else { $("mxPaste").value = t; alert("Clipboard unavailable — the data is in the paste box below; copy it from there."); }
+    });
+    $("mxImportBtn").addEventListener("click", () => $("mxFile").click());
+    $("mxFile").addEventListener("change", function () {
+        const f = this.files && this.files[0]; if (!f) return;
+        const rd = new FileReader();
+        rd.onload = () => mxImportText(String(rd.result), $("mxImportMerge").checked);
+        rd.readAsText(f); this.value = "";
+    });
+    $("mxImportPaste").addEventListener("click", () => {
+        const t = $("mxPaste").value.trim(); if (!t) { alert("Paste a MAX backup first."); return; }
+        if (mxImportText(t, $("mxImportMerge").checked)) $("mxPaste").value = "";
+    });
+    $("mxDelBtn").addEventListener("click", mxDeleteAll);
+}
+safeRun(function bootMax() {
+    if (typeof MAX === "undefined") return;
+    const ld = MAX.load();
+    maxState = ld.state;
+    /* read-only, user-authorized tracker context — the engine never reads `state` itself */
+    MAX.setTrackerBridge(function (ta) {
+        const out = {};
+        try {
+            if (ta.study) {
+                const cut = Date.now() - 14 * 864e5;
+                const rec = (state.study || []).filter(s => { const d = new Date(s.date + "T00:00:00").getTime(); return isFinite(d) && d >= cut; });
+                out.study = { sessionsLast14d: rec.length, minutesLast14d: rec.reduce((n, s) => n + (Math.max(0, parseInt(s.mins, 10) || 0)), 0) };
+            }
+            if (ta.homework) {
+                const hw = state.homework || [];
+                out.homework = { open: hw.filter(h => !h.done).length, done: hw.filter(h => h.done).length };
+            }
+            if (ta.goals) out.goals = (state.tasks || []).slice(0, 20).map(t => ({ title: String(t.t || t.title || "").slice(0, 80), done: !!t.done }));
+            if (ta.economy && state.economy) out.economy = { balance: state.economy.wallet ? state.economy.wallet.balance : 0 };
+        } catch (e) { return null; }
+        return Object.keys(out).length ? out : null;
+    });
+    if (ld.recovered) setTimeout(() => alert("Project MAX found corrupted saved data and started from defaults. The damaged copy was quarantined in storage (a *_corrupt_* key) so nothing was lost."), 400);
+    mxInit();
+});
+const spMax = window.showPage;
+window.showPage = function (id) { spMax.apply(this, arguments); if (id === "max") renderMax(true); };
+window.MAXUI = { renderAll: () => renderMax(true), state: () => maxState, importText: mxImportText, send: mxSend, cfgImportText: mxCfgImportText };
+/* ======================================================================= */
+
 function renderAll() {
-    [ecoTick, renderEconomy, renderAbsInvest, renderBatches, updateCountdowns, renderSummary, renderSyllabus, renderStudy, renderTasks, renderExtra, renderExams, renderExamSummary, renderTracking, renderInsights, renderAnalytics, renderSettings, renderToday, renderMarks, renderQuestions, renderFeynman, renderWorkout, renderDash, renderDream, renderLift, renderDeen, renderLib, renderBiz, renderFlash, renderMistakes, renderReport, renderHomework, renderHof, renderTmrw, renderGoal10, renderReadTimer, renderTrend, renderSubjTrend, renderMarkTrend, renderRdStats, renderHeat, renderPlan, renderQuiz, renderRem, renderSR, renderMovies, renderResearch, renderRuns, renderKarate, renderHobbyCat, renderWkSummary, renderBalance, hbRender, renderQuests, renderDayCover, renderSleep, renderDayCfg, renderDayAnalytics, renderAi, renderRevSched, renderPapers, renderReview, renderGoals, renderRewards, renderWotd, renderCommon, renderKGoals, renderChallenges, renderHealth, renderHealthAn, renderBk].forEach(safeRun);
+    [ecoTick, renderEconomy, renderAbsInvest, renderBatches, updateCountdowns, renderSummary, renderSyllabus, renderStudy, renderTasks, renderExtra, renderExams, renderExamSummary, renderTracking, renderInsights, renderAnalytics, renderSettings, renderToday, renderMarks, renderQuestions, renderFeynman, renderWorkout, renderDash, renderDream, renderLift, renderDeen, renderLib, renderBiz, renderFlash, renderMistakes, renderReport, renderHomework, renderHof, renderTmrw, renderGoal10, renderReadTimer, renderTrend, renderSubjTrend, renderMarkTrend, renderRdStats, renderHeat, renderPlan, renderQuiz, renderRem, renderSR, renderMovies, renderResearch, renderRuns, renderKarate, renderHobbyCat, renderWkSummary, renderBalance, hbRender, renderQuests, renderDayCover, renderSleep, renderDayCfg, renderDayAnalytics, renderAi, renderRevSched, renderPapers, renderReview, renderGoals, renderRewards, renderWotd, renderCommon, renderKGoals, renderChallenges, renderHealth, renderHealthAn, renderBk, renderMax].forEach(safeRun);
 }
 safeRun(initNav);
 safeRun(applyTheme);
