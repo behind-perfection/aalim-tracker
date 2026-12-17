@@ -8,6 +8,7 @@ const ASSETS = [
   "index.html",
   "cloud-config.js",
   "econ.js",
+  "max.js",
   "supabase-2.119.0.js",
   "manifest.webmanifest",
   "icon-192.png",
