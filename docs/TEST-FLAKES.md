@@ -110,9 +110,11 @@ FAIL | 18.5 malformed and foreign payloads are refused with zero changes
 188/190 passed
 ```
 
-Observed twice, at 12:43:04 UTC and again at 12:56 UTC, both inside back-to-back
-loops of six suites. The standalone runs between them and the full run at
-12:44:15 were 190/190. Rate: 2 failures out of ~12 economy runs today.
+Observed four times on 2026-12-17 — 12:43:04, 12:56, 13:05:48 and 13:06:44 UTC.
+Each time the *same two checks* failed together and each time an immediate
+re-run passed (13:06:34 pass → 13:06:44 fail → 13:06:54 pass), which is the
+signature of a timing race rather than a behavioural change. It occurs both
+inside back-to-back suite loops and on standalone runs.
 
 ### Suspected root cause
 
@@ -162,6 +164,21 @@ PASSING
 KNOWN INTERMITTENT FAILURES (pre-existing harness timing, see sections 1 and 2)
   economy     188/190 passed  exit=0   FAIL 18.2, FAIL 18.5
   lifequest   163/168 passed  exit=1   FAIL 9.4, 9.5, 9.6, 9.7, 9.8
+```
+
+Stage 8B regression, 2026-12-17 13:05:48 → 13:06:27 UTC, same tree plus the 8B
+reasoning pipeline / generator / provider registration in `max-intel.js`:
+
+```
+PASSING
+  tests/max-intel.js   68/68   exit=0    (25 from 8A + 43 added in 8B)
+  tests/max.js         88/88   exit=0
+  tests/smoke.js       PASS    exit=0
+  tests/lab.js         55/55   exit=0
+  tests/lifequest.js  168/168  exit=0
+
+KNOWN INTERMITTENT FAILURE
+  tests/economy.js    188/190  exit=0   FAIL 18.2, FAIL 18.5  (see section 2)
 ```
 
 No test was skipped, suppressed, weakened or edited. Both failing suites were run
