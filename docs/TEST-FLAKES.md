@@ -34,9 +34,18 @@ string is always `null→chemistry`.
 | 12:45 – 12:47 | 3 | pass, pass, **fail** |
 | 12:48 – 12:50 | 6 | fail, fail, fail, fail, pass, pass |
 | 12:56 (pre-commit) | 1 | 163/168 (fail) |
+| 13:05 (8B regression) | 1 | 168/168 (pass) |
+| 13:24 (8C regression) | 1 | 168/168 (pass) |
+| 13:25 (8C confirmation) | 1 | 163/168 (fail) |
+| 13:26 – 13:27 | 3 | fail, fail, pass |
 
 Outcomes cluster: consecutive runs under similar load give the same verdict.
-Overall today: **8 failing runs out of 21 (~38%)**. The failure is *not* rare.
+Overall today: **11 failing runs out of 27 (~41%)**. The failure is *not* rare.
+
+The strongest single piece of evidence that this is timing and not code: at
+13:24:52 all six suites passed together on the stage-8C tree, and at 13:25:40
+the *identical, unmodified* tree produced 163/168 with the same five checks and
+the same `null→chemistry` detail.
 
 ### Root cause (proven)
 
@@ -110,7 +119,8 @@ FAIL | 18.5 malformed and foreign payloads are refused with zero changes
 188/190 passed
 ```
 
-Observed four times on 2026-12-17 — 12:43:04, 12:56, 13:05:48 and 13:06:44 UTC.
+Observed five times on 2026-12-17 — 12:43:04, 12:56, 13:05:48, 13:06:44 and
+13:25:40 UTC.
 Each time the *same two checks* failed together and each time an immediate
 re-run passed (13:06:34 pass → 13:06:44 fail → 13:06:54 pass), which is the
 signature of a timing race rather than a behavioural change. It occurs both
@@ -180,6 +190,36 @@ PASSING
 KNOWN INTERMITTENT FAILURE
   tests/economy.js    188/190  exit=0   FAIL 18.2, FAIL 18.5  (see section 2)
 ```
+
+Stage 8C regression, 2026-12-17 13:24:52 → 13:25:34 UTC — **all six suites green
+at once**, the first such run of the day:
+
+```
+PASSING (every suite)
+  tests/max-intel.js   99/99   exit=0    (68 from 8B + 31 added in 8C)
+  tests/max.js         88/88   exit=0
+  tests/economy.js    190/190  exit=0
+  tests/smoke.js       PASS    exit=0
+  tests/lab.js         55/55   exit=0
+  tests/lifequest.js  168/168  exit=0
+```
+
+Stage 8C confirmation run, 13:25:40 → 13:26:27 UTC, byte-identical tree:
+
+```
+PASSING
+  tests/max-intel.js   99/99   exit=0
+  tests/max.js         88/88   exit=0
+  tests/smoke.js       PASS    exit=0
+  tests/lab.js         55/55   exit=0
+
+KNOWN INTERMITTENT FAILURES (both, same signatures as sections 1 and 2)
+  tests/economy.js    188/190  exit=0   FAIL 18.2, FAIL 18.5
+  tests/lifequest.js  163/168  exit=1   FAIL 9.4, 9.5, 9.6, 9.7, 9.8
+```
+
+Follow-up standalone runs: lifequest 13:26:34 fail, 13:26:52 fail, 13:27:09
+pass; economy 13:27:23 pass, 13:27:33 pass.
 
 No test was skipped, suppressed, weakened or edited. Both failing suites were run
 as-is; the failures are recorded rather than fixed, because fixing them requires

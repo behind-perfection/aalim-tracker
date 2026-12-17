@@ -630,7 +630,7 @@ var MAXINTEL = (function () {
     return L;
   }
 
-  function generateRuleBased(r, d, ctx) {
+  function generateRuleBased(r, d, ctx, scan) {
     var L = [], e = r.epistemics, i;
     var verbose = r.plan.verbosity;
 
@@ -686,6 +686,9 @@ var MAXINTEL = (function () {
       }
     }
 
+    var memLines = memoryLines(scan, verbose);
+    for (i = 0; i < memLines.length; i++) L.push(memLines[i]);
+
     L.push("");
     if (d.configured) {
       L.push("Configured tone: " + d.tone + "; directness: " + d.directness + "; humour: " + (d.humour.enabled ? d.humour.style : "none") + ". These shape the wording only — the facts above are unchanged by personality.");
@@ -701,17 +704,17 @@ var MAXINTEL = (function () {
   var generators = {
     "rule-based": {
       id: "rule-based", label: "Deterministic rule-based prototype", generative: false,
-      generate: function (r, d, ctx) { return generateRuleBased(r, d, ctx); }
+      generate: function (r, d, ctx, scan) { return generateRuleBased(r, d, ctx, scan); }
     }
   };
 
   /* generate(...) — the single entry point. A future on-device LM registers
      here under the same contract; until a generator declares itself
      generative, the prototype label is enforced. */
-  function generate(r, d, ctx, generatorId) {
+  function generate(r, d, ctx, generatorId, scan) {
     var g = generators[str(generatorId)] || generators["rule-based"];
     var text = "";
-    try { text = str(g.generate(r, d, ctx)); } catch (err) { text = ""; }
+    try { text = str(g.generate(r, d, ctx, scan)); } catch (err) { text = ""; }
     if (!text.trim()) text = "I could not assemble a reply from the authorized context. Nothing is known to me about this beyond your message.";
     if (g.generative !== true && text.indexOf(DISCLAIMER) < 0) text = text + "\n\n" + DISCLAIMER;
     return text;
@@ -722,8 +725,335 @@ var MAXINTEL = (function () {
     var ctx = retrieve(request);
     var d = interpret(agentConfigOf(state, request));
     var r = reason(request, ctx, d);
-    var text = generate(r, d, ctx, "rule-based");
-    return { ok: true, text: text, reasoning: r, directives: d, context: ctx };
+    var scan = scanMemories(request, ctx, d, state);
+    var text = generate(r, d, ctx, "rule-based", scan);
+    return { ok: true, text: text, reasoning: r, directives: d, context: ctx, memoryScan: scan };
+  }
+
+  /* ========================================== 6. memory intelligence (8C)
+     Reads ONLY literal user statements — never an inference, never an
+     assumption, never a tracker figure, never the other agent's store — and
+     turns the durable ones into candidate memories. The layer NEVER writes:
+     candidates are emitted as [memory: ...] markers inside the reply text, and
+     the existing UI harvest hands them to the engine's proposal API, so a
+     memory exists only after the user approves, edits or rejects it. */
+
+  var MEMORY_CATEGORIES = ["personal", "preference", "habit", "study", "goal", "commitment", "constraint", "general"];
+  var MAX_CANDIDATES = 3;
+  var VALUE_RANK = { high: 0, medium: 1, low: 2 };
+
+  /* Wording that makes a statement temporary — never worth a durable memory. */
+  var TEMPORARY_RE = /\b(today|tonight|tomorrow|yesterday|right now|at the moment|currently|for now|temporarily|these days|this (week|month|morning|evening|afternoon|semester|term|year|time)|next (week|month|exam|test|paper|year)|last (week|month|night|year)|in \d+ (days?|weeks?|months?)|on (monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/i;
+  /* Wording that makes a statement an assumption rather than an established
+     fact (Phase 8 rule 9). Checked BEFORE anything else. */
+  var SPECULATIVE_RE = /\b(might|maybe|perhaps|probably|possibly|i think|i guess|i feel like|not sure|unsure|could be|would be|should be|sort of|kind of|kinda|somewhat|assuming|suppose|hypothetically|if i ever)\b/i;
+
+  var DURABLE_RULES = [
+    { id: "name", category: "personal", value: "high", re: /\b(my name is|i am called|call me|my nickname is)\b/i },
+    { id: "origin", category: "personal", value: "high", re: /\b(i am from|i come from|i live in|i belong to|my hometown is)\b/i },
+    { id: "birthday", category: "personal", value: "high", re: /\bmy birthday\b|\bmy anniversary\b/i },
+    { id: "people", category: "personal", value: "high", re: /\bmy (mother|father|mom|dad|mum|brother|sister|friend|dog|cat|son|daughter|wife|husband|teacher|school|college|village|town)\b/i },
+    { id: "constraint", category: "constraint", value: "high", re: /\b(i am (allergic|diabetic|asthmatic|vegetarian|vegan)|allergic to|i can(not|'t) (eat|drink|sit|stand|walk|afford|study|work|travel))\b/i },
+    { id: "goal", category: "goal", value: "high", re: /\b(my (goal|aim|dream|ambition|target) is|i want to (become|be|get|score|crack|pass|learn|build|finish)|i am aiming (to|for)|my long[- ]term)\b/i },
+    { id: "commitment", category: "commitment", value: "high", re: /\b(i (promise|commit|have decided|decided to|will always|am going to keep))\b/i },
+    { id: "dislike", category: "preference", value: "medium", re: /\bi (hate|dislike|avoid|can(not|'t) stand|don'?t like|do not like)\b/i },
+    { id: "like", category: "preference", value: "medium", re: /\b(i (prefer|like|love|enjoy|fancy)|my (favourite|favorite))\b/i },
+    { id: "answer-style", category: "preference", value: "medium", re: /\b(short|brief|concise|detailed|long|simple|step[- ]by[- ]step)\b[^.]{0,30}\b(answers?|explanations?|replies|notes)\b|\b(answers?|explanations?|replies|notes)\b[^.]{0,30}\b(short|brief|concise|detailed|long)\b/i },
+    { id: "study-pattern", category: "study", value: "medium", re: /\bi (always |usually |normally |often |never )?(study|studies|studied|revise|practise|practice|read|solve|write|do homework)\b[^.]{0,60}\b(in the (morning|evening|afternoon|night)|every|before|after|daily|weekly|at \d)/i },
+    { id: "habit", category: "habit", value: "medium", re: /\bi (always|usually|normally|often|never|rarely|seldom)\b|\bevery (day|morning|evening|night|week|month)\b|\bdaily\b/i }
+  ];
+
+  /* Polarity lexicon for contradiction detection. A contradiction is only ever
+     FLAGGED for the user to decide — never resolved by the layer. */
+  var POLARITY = [
+    { dim: "attitude", pos: /\b(prefer|like|love|enjoy|favourite|favorite|want|always|usually)\b/i, neg: /\b(hate|dislike|avoid|never|don'?t like|do not like|can(not|'t) stand)\b/i },
+    { dim: "answer-length", pos: /\b(short|brief|concise|terse|one line)\b/i, neg: /\b(long|detailed|verbose|thorough|elaborate|in depth)\b/i },
+    { dim: "time-of-day", pos: /\b(morning)\b/i, neg: /\b(evening|night)\b/i },
+    { dim: "diet", pos: /\b(vegetarian|vegan)\b/i, neg: /\b(non[- ]?vegetarian|meat|chicken|mutton|fish)\b/i },
+    { dim: "frequency", pos: /\b(always|daily|every day|usually)\b/i, neg: /\b(never|rarely|seldom)\b/i }
+  ];
+
+  /* Sentence splitter written by hand: no lookbehind, no ES2015+ syntax, so it
+     still parses on old browsers. Decimal numbers ("2.5") are not split. */
+  function sentences(text) {
+    var t = str(text).replace(/[\n\r\t]+/g, " ").replace(/\s*;\s*/g, ". ");
+    var out = [], cur = "";
+    for (var i = 0; i < t.length; i++) {
+      var ch = t.charAt(i);
+      cur += ch;
+      if (ch === "." || ch === "!" || ch === "?") {
+        var prev = i > 0 ? t.charAt(i - 1) : "";
+        var next = t.charAt(i + 1);
+        var decimal = ch === "." && /[0-9]/.test(prev) && /[0-9]/.test(next);
+        if (!decimal && (next === "" || /\s/.test(next))) { out.push(cur); cur = ""; }
+      }
+    }
+    if (cur) out.push(cur);
+    var res = [];
+    for (var j = 0; j < out.length; j++) {
+      var s = out[j].replace(/\s+/g, " ").trim();
+      if (s.length > 1) res.push(s);
+    }
+    return res;
+  }
+
+  /* content tokens, reusing the 8A stopword lists (retrieval scoring untouched) */
+  /* Minimal suffix stemmer (ES5, no libraries). It only has to make
+     prefers/prefer, answers/answer and detailed/detail compare equal so that
+     duplicate and contradiction detection is not defeated by inflection. */
+  function stem(w) {
+    w = lower(str(w));
+    if (w.length > 4) {
+      if (/ies$/.test(w)) return w.slice(0, -3) + "y";
+      if (/(ses|xes|ches|shes)$/.test(w)) return w.slice(0, -2);
+      if (/s$/.test(w) && !/(ss|us)$/.test(w)) return w.slice(0, -1);
+      if (/ing$/.test(w)) return w.slice(0, -3);
+      if (/ed$/.test(w) && w.length > 5) return w.slice(0, -2);
+    }
+    return w;
+  }
+
+  /* Words that carry no meaning for memory comparison. Existing memories in
+     this app are conventionally written as "user ...", so "user" and the
+     provenance verb would otherwise inflate every similarity ratio. */
+  var MEMORY_STOP = {};
+  (function () {
+    var w = "user stated states says said statement something anything".split(" ");
+    for (var i = 0; i < w.length; i++) MEMORY_STOP[w[i]] = 1;
+  })();
+
+  function contentTokens(text) {
+    var raw = lower(str(text)).split(/[^a-z0-9']+/), out = [], seen = [];
+    for (var i = 0; i < raw.length; i++) {
+      var w = raw[i];
+      if (!w || w.length < 3 || STOP[w] || TOPIC_STOP[w] || MEMORY_STOP[w]) continue;
+      w = stem(w);
+      if (w.length < 3 || STOP[w] || TOPIC_STOP[w] || MEMORY_STOP[w]) continue;
+      if (seen.indexOf(w) < 0) { seen.push(w); out.push(w); }
+    }
+    return out;
+  }
+
+  function sharedTokens(a, b) {
+    var ta = contentTokens(a), tb = contentTokens(b), n = 0;
+    for (var i = 0; i < ta.length; i++) if (tb.indexOf(ta[i]) >= 0) n++;
+    return n;
+  }
+
+  /* similarity 0..1 over content tokens; 1 = same words */
+  function similarity(a, b) {
+    var ta = contentTokens(a), tb = contentTokens(b);
+    if (!ta.length || !tb.length) return 0;
+    var n = sharedTokens(a, b);
+    return n / Math.min(ta.length, tb.length);
+  }
+
+  /* A duplicate is the same statement said again. Comparison uses the user's
+     literal sentence, never the "user stated:" wrapper, so the wrapper's own
+     words cannot inflate the ratio. */
+  function isDuplicate(a, b) { return similarity(a, b) >= 0.8; }
+
+  /* A contradiction is the SAME subject with OPPOSED polarity. It is only ever
+     flagged: the user decides which statement is true, and the candidate is
+     still emitted so they can approve, edit or reject it. */
+  function findConflict(quoteText, own) {
+    var ct = polarityTags(quoteText);
+    if (!ct.length) return null;
+    for (var e = 0; e < own.length; e++) {
+      if (sharedTokens(quoteText, own[e].text) < 2) continue;
+      var et = polarityTags(own[e].text);
+      for (var x = 0; x < ct.length; x++) {
+        for (var y = 0; y < et.length; y++) {
+          if (ct[x].dim === et[y].dim && ct[x].sign !== et[y].sign) {
+            return { existingMemory: own[e].text, existingCategory: own[e].category, dimension: ct[x].dim };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  function polarityTags(text) {
+    var out = [];
+    for (var i = 0; i < POLARITY.length; i++) {
+      var p = POLARITY[i];
+      if (p.pos.test(str(text))) out.push({ dim: p.dim, sign: "positive" });
+      if (p.neg.test(str(text))) out.push({ dim: p.dim, sign: "negative" });
+    }
+    return out;
+  }
+
+  /* The memory text is the user's own sentence, verbatim, with its provenance
+     stated. Nothing is paraphrased, so nothing can be invented. */
+  function memoryText(sentence) {
+    return 'user stated: "' + str(sentence).replace(/\s+/g, " ").trim().slice(0, 240) + '"';
+  }
+
+  /* Marker text must survive the UI harvest regex /\[memory:\s*([^\]]+)\]/g:
+     no square brackets, no newlines, no marker nesting. */
+  function sanitizeMarker(text) {
+    var t = str(text).replace(/[\[\]]/g, "").replace(/[\n\r\t]+/g, " ").replace(/\s+/g, " ").trim();
+    t = t.replace(/\[memory:/gi, "memory:");
+    return t.slice(0, 300);
+  }
+
+  function markersOf(scan) {
+    var out = [];
+    if (!scan || !scan.candidates) return out;
+    for (var i = 0; i < scan.candidates.length; i++) out.push("[memory: " + sanitizeMarker(scan.candidates[i].text) + "]");
+    return out;
+  }
+
+  /* The agent's OWN approved store, with a hard per-agent filter. Falls back to
+     the engine-bounded context when no state was supplied. Never returns
+     another agent's memory — there is no code path that reads one. */
+  function ownApproved(state, agentId, ctx) {
+    var out = [], i;
+    if (state && typeof state === "object" && state.memories && typeof state.memories.length === "number") {
+      for (i = 0; i < state.memories.length; i++) {
+        var mem = state.memories[i];
+        if (!mem || str(mem.agent) !== str(agentId)) continue;
+        out.push({ id: str(mem.id), text: str(mem.text), category: str(mem.category) || "general", agent: str(mem.agent) });
+      }
+      return out;
+    }
+    if (ctx && ctx.memories) for (i = 0; i < ctx.memories.length; i++) {
+      out.push({ id: "", text: str(ctx.memories[i].text), category: str(ctx.memories[i].category) || "general", agent: str(agentId) });
+    }
+    return out;
+  }
+
+  function pendingFor(state, agentId) {
+    var out = [];
+    if (!state || typeof state !== "object" || !state.proposals) return out;
+    for (var i = 0; i < state.proposals.length; i++) {
+      var p = state.proposals[i];
+      if (!p || str(p.agent) !== str(agentId) || str(p.status) !== "pending") continue;
+      out.push({ id: str(p.id), text: str(p.text), category: str(p.category) || "general", agent: str(p.agent) });
+    }
+    return out;
+  }
+
+  /* scanMemories(request, ctx, directives, state) -> the full memory scan. */
+  function scanMemories(request, ctx, directives, state) {
+    ctx = ctx || retrieve(request);
+    var agentId = str(ctx.agentId);
+    var own = ownApproved(state, agentId, ctx);
+    var pending = pendingFor(state, agentId);
+
+    /* literal sources ONLY: this message, then earlier user messages */
+    var sources = [];
+    if (str(ctx.userText).trim()) sources.push({ text: str(ctx.userText), origin: "this message" });
+    var earlier = [];
+    for (var i = 0; i < ctx.relevantHistory.length; i++) if (ctx.relevantHistory[i].kind === "user-fact") earlier.push(str(ctx.relevantHistory[i].content));
+    earlier = earlier.slice(-5);
+    for (var j = 0; j < earlier.length; j++) {
+      if (!earlier[j].trim() || earlier[j].trim() === str(ctx.userText).trim()) continue;
+      sources.push({ text: earlier[j], origin: "earlier message" });
+    }
+
+    var candidates = [], skipped = [], duplicates = [], contradictions = [];
+    var order = 0;
+    for (var s = 0; s < sources.length; s++) {
+      var sents = sentences(sources[s].text);
+      for (var k = 0; k < sents.length; k++) {
+        var sent = sents[k];
+        var origin = sources[s].origin;
+        order++;
+        /* rule 9 first: speculative wording is an assumption, never a fact */
+        if (SPECULATIVE_RE.test(sent)) {
+          skipped.push({ sentence: sent, origin: origin, reason: "speculative wording — an assumption, not an established fact" });
+          continue;
+        }
+        if (TEMPORARY_RE.test(sent)) {
+          skipped.push({ sentence: sent, origin: origin, reason: "temporary information, not durable" });
+          continue;
+        }
+        var rule = null;
+        for (var rr = 0; rr < DURABLE_RULES.length; rr++) if (DURABLE_RULES[rr].re.test(sent)) { rule = DURABLE_RULES[rr]; break; }
+        if (!rule) continue;                       /* nothing durable detected */
+        var text = memoryText(sent);
+        if (MEMORY_CATEGORIES.indexOf(rule.category) < 0) rule = { id: rule.id, category: "general", value: rule.value, re: rule.re };
+        var cand = {
+          text: text, category: rule.category, value: rule.value, rule: rule.id,
+          sourceQuote: sent, origin: origin, agentId: agentId, order: order,
+          kind: "candidate-memory", provenance: "user-stated (verbatim)"
+        };
+        /* a contradiction is never a duplicate — check it first */
+        cand.conflict = findConflict(sent, own);
+        if (!cand.conflict) {
+          var inBatch = false;
+          for (var b = 0; b < candidates.length; b++) if (isDuplicate(candidates[b].sourceQuote, sent)) inBatch = true;
+          if (inBatch) { duplicates.push({ text: cand.text, sourceQuote: sent, duplicateOf: "another statement in this same turn" }); continue; }
+          var dup = null;
+          for (var o = 0; o < own.length; o++) if (isDuplicate(own[o].text, sent)) { dup = { text: own[o].text, category: own[o].category, sourceQuote: sent, duplicateOf: "an approved memory this agent already has" }; break; }
+          if (!dup) for (var pp = 0; pp < pending.length; pp++) if (isDuplicate(pending[pp].text, sent)) { dup = { text: pending[pp].text, sourceQuote: sent, duplicateOf: "a proposal already waiting for your approval" }; break; }
+          if (dup) { duplicates.push(dup); continue; }
+        }
+        candidates.push(cand);
+      }
+    }
+
+    /* report the flagged contradictions of the candidates that survived the cap */
+    for (var c = 0; c < candidates.length; c++) {
+      if (!candidates[c].conflict) continue;
+      contradictions.push({
+        candidate: candidates[c].text, existingMemory: candidates[c].conflict.existingMemory,
+        existingCategory: candidates[c].conflict.existingCategory, dimension: candidates[c].conflict.dimension,
+        resolution: "needs-user-decision",
+        note: "Nothing was changed and nothing will be saved; you decide which statement is true."
+      });
+    }
+
+    /* deterministic cap: value first, then the order the user said it */
+    candidates.sort(function (a, b) {
+      var va = VALUE_RANK[a.value] === undefined ? 3 : VALUE_RANK[a.value];
+      var vb = VALUE_RANK[b.value] === undefined ? 3 : VALUE_RANK[b.value];
+      return va - vb || a.order - b.order || (a.text < b.text ? -1 : 1);
+    });
+    var overflow = candidates.slice(MAX_CANDIDATES);
+    candidates = candidates.slice(0, MAX_CANDIDATES);
+    for (var z = 0; z < overflow.length; z++) skipped.push({ sentence: overflow[z].sourceQuote, origin: overflow[z].origin, reason: "candidate limit for one turn (" + MAX_CANDIDATES + ") — say it again next turn if it matters" });
+
+    return {
+      agentId: agentId,
+      candidates: candidates,
+      skipped: skipped,
+      duplicates: duplicates,
+      contradictions: contradictions,
+      markers: markersOf({ candidates: candidates }),
+      sourcesScanned: sources.length,
+      ownStoreSize: own.length,
+      pendingSize: pending.length,
+      savedAutomatically: 0                     /* always zero: the layer cannot write */
+    };
+  }
+
+  /* The reply section. Markers are the only machine-readable part; everything
+     else is plain explanation for the user, who stays in control. */
+  function memoryLines(scan, verbosity) {
+    var L = [], i;
+    if (!scan) return L;
+    if (!scan.candidates.length && !scan.contradictions.length && verbosity === "brief") return L;
+    if (scan.candidates.length) {
+      L.push("");
+      L.push("Memory candidates — I cannot save anything myself. Approve, edit or reject each one in the Memory Manager; nothing is stored until you approve:");
+      for (i = 0; i < scan.candidates.length; i++) {
+        var c = scan.candidates[i];
+        if (verbosity !== "brief") L.push("- suggested category: " + c.category + " | durability: durable | from " + c.origin + ": " + quote(c.sourceQuote));
+        L.push("  [memory: " + sanitizeMarker(c.text) + "]");
+      }
+    }
+    for (i = 0; i < scan.contradictions.length; i++) {
+      var k = scan.contradictions[i];
+      L.push("");
+      L.push("Possible contradiction (" + k.dimension + ") — you decide: your approved memory says " + quote(k.existingMemory) + ", while this statement says the opposite. " + k.note);
+    }
+    if (verbosity !== "brief") {
+      for (i = 0; i < scan.duplicates.length; i++) L.push("Not proposed (duplicate of " + scan.duplicates[i].duplicateOf + "): " + quote(scan.duplicates[i].sourceQuote));
+      for (i = 0; i < scan.skipped.length && i < 3; i++) L.push("Not proposed (" + scan.skipped[i].reason + "): " + quote(scan.skipped[i].sentence));
+    }
+    return L;
   }
 
   /* =============================================== 5. provider wiring (8B)
@@ -775,6 +1105,13 @@ var MAXINTEL = (function () {
     classifyIntent: classifyIntent, topicsOf: topicsOf, flattenTracker: flattenTracker,
     agentConfigOf: agentConfigOf, reason: reason, categoriesOf: categoriesOf,
     generators: generators, generate: generate, replyFor: replyFor,
-    PROVIDER_ID: "local", makeProvider: makeProvider, register: register
+    PROVIDER_ID: "local", makeProvider: makeProvider, register: register,
+    /* 8C */
+    MEMORY_CATEGORIES: MEMORY_CATEGORIES, MAX_CANDIDATES: MAX_CANDIDATES,
+    sentences: sentences, stem: stem, contentTokens: contentTokens, sharedTokens: sharedTokens,
+    similarity: similarity, isDuplicate: isDuplicate, findConflict: findConflict,
+    polarityTags: polarityTags, memoryText: memoryText,
+    sanitizeMarker: sanitizeMarker, markersOf: markersOf, memoryLines: memoryLines,
+    ownApproved: ownApproved, pendingFor: pendingFor, scanMemories: scanMemories
   };
 })();

@@ -409,6 +409,9 @@ function reasoningFor(m, c, agentId, text) {
     !/MAX\.(addMemory|resolveProposal|saveConfig|resetConfig|persist|deleteAll|addMessage|createConversation|logEvent)/.test(intelSrc));
   ok("3.4 the local provider needs no key, no endpoint and no network of any kind",
     !/fetch\(|XMLHttpRequest|WebSocket|apiKey|Bearer|https?:\/\//.test(intelSrc));
+  ok("3.6 the memory layer has no automatic-write path: it never calls the engine's proposal or memory writers",
+    !/(MAX|M|m|state|engine)\.(propose|addMemory|editMemory|deleteMemory|resolveProposal)\s*\(/.test(intelSrc) &&
+    /savedAutomatically: 0/.test(intelSrc));
   ok("3.5 the layer never assigns to engine collections (its only mutation is registering its own provider)",
     !/MAX\.(state|prefs|agents|memories|proposals|conversations|evolution)\s*=/.test(intelSrc) &&
     /e\.providers\.local = makeProvider\(\)/.test(intelSrc));
@@ -416,6 +419,7 @@ function reasoningFor(m, c, agentId, text) {
 
 /* ============= 6. provider registration + engine integration (8B) ========= */
 (async function () {
+  try {
   let fetchCalls = 0;
   global.fetch = function () { fetchCalls++; return Promise.resolve({ ok: false, status: 0, text: () => Promise.resolve("") }); };
 
@@ -504,6 +508,265 @@ function reasoningFor(m, c, agentId, text) {
   ok("6.13 max.js is still untouched by the intelligence layer",
     !/MAXINTEL/.test(maxSrc) && !/max-intel/.test(maxSrc));
 
+  /* ==================== 7. memory intelligence (8C) ==================== */
+  const uiSrc = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  const HARVEST_SRC = "\\[memory:\\s*([^\\]]+)\\]";      /* index.html's own pattern */
+  function harvest(text) {                               /* exact replica of mxHarvestProposals */
+    const re = new RegExp(HARVEST_SRC, "g"); const out = []; let mm;
+    while ((mm = re.exec(text)) !== null) out.push(mm[1].trim());
+    return out;
+  }
+  function memWorld(ownMems, userText, agentId) {
+    const m = M.defaultState();
+    M.saveConfig(m, "past", { identity: { name: "Past Max" }, communication: { tone: "measured", responseLength: "be thorough and detailed", directness: "direct" } });
+    M.saveConfig(m, "future", { identity: { name: "Future Max" }, communication: { tone: "brisk", responseLength: "keep it short", directness: "direct" } });
+    (ownMems || []).forEach(x => M.addMemory(m, agentId || "past", x[0], x[1]));
+    M.addMemory(m, "future", "future-only secret memory about the family", "personal");
+    const c = M.createConversation(m, "mem");
+    M.addMessage(m, c.id, { role: "user", text: userText });
+    m.prefs.providerId = "local";
+    m.prefs.respondMode = "past";
+    const req = M.buildRequest(m, agentId || "past", c, userText, []);
+    const ctx = I.retrieve(req);
+    const d = I.interpret(M.getAgent(m, agentId || "past").config);
+    return { m, c, req, ctx, d, scan: I.scanMemories(req, ctx, d, m) };
+  }
+
+  {
+    const w = memWorld([], "My name is Aalim. I prefer long detailed answers. I always study in the morning.");
+    ok("7.1 durable statements become candidates carrying the verbatim quote and a fixed-vocabulary category",
+      w.scan.candidates.length === 3 &&
+      w.scan.candidates.every(c => c.kind === "candidate-memory" && c.provenance === "user-stated (verbatim)" &&
+        c.sourceQuote.length > 0 && c.text.indexOf(c.sourceQuote) >= 0 && c.agentId === "past") &&
+      w.scan.candidates.every(c => I.MEMORY_CATEGORIES.indexOf(c.category) >= 0) &&
+      w.scan.candidates.some(c => c.category === "personal" && c.sourceQuote === "My name is Aalim.") &&
+      w.scan.candidates.some(c => c.category === "study" && /always study in the morning/.test(c.sourceQuote)));
+
+    ok("7.25 the scan is deterministic: identical inputs give byte-identical candidates and markers", (() => {
+      const a = I.scanMemories(w.req, w.ctx, w.d, w.m), b = I.scanMemories(w.req, w.ctx, w.d, w.m);
+      return JSON.stringify(a) === JSON.stringify(b) && a.markers.join("|") === b.markers.join("|");
+    })());
+
+    ok("7.24 candidate data integrity: unique non-empty text, engine-safe length, nothing saved",
+      w.scan.candidates.every(c => typeof c.text === "string" && c.text.trim().length > 0 && c.text.length <= 300) &&
+      new Set(w.scan.candidates.map(c => c.text)).size === 3 && w.scan.savedAutomatically === 0);
+  }
+
+  {
+    const w = memWorld([], "I have a maths test tomorrow. I am tired today.");
+    ok("7.2 temporary information is skipped, labelled temporary and never proposed",
+      w.scan.candidates.length === 0 && w.scan.markers.length === 0 &&
+      w.scan.skipped.length === 2 && w.scan.skipped.every(x => /temporary information, not durable/.test(x.reason)));
+  }
+
+  {
+    const w = memWorld([], "I might prefer short answers. I think my goal is to crack JEE. Maybe I always study at night.");
+    ok("7.3 speculative wording is treated as an assumption and never becomes an established fact",
+      w.scan.candidates.length === 0 && w.scan.markers.length === 0 && w.scan.skipped.length === 3 &&
+      w.scan.skipped.every(x => /speculative wording — an assumption, not an established fact/.test(x.reason)));
+  }
+
+  {
+    const w = memWorld([], "how much did I study this week?");
+    M.setTrackerBridge(ta => ta.study ? { study: { hoursToday: 2.5, sessionsLast14d: 3 } } : null);
+    w.m.prefs.trackerAccess.study = true;
+    const req2 = M.buildRequest(w.m, "past", w.c, "how much did I study this week?", []);
+    const ctx2 = I.retrieve(req2), d2 = I.interpret(M.getAgent(w.m, "past").config);
+    const r2 = I.reason(req2, ctx2, d2), scan2 = I.scanMemories(req2, ctx2, d2, w.m);
+    M.setTrackerBridge(null);
+    ok("7.4 no tracker figure, inference or assumption is ever turned into a memory candidate",
+      ctx2.trackerPresent === true && r2.epistemics.inferences.length > 0 && r2.epistemics.assumptions.length > 0 &&
+      scan2.candidates.length === 0 && scan2.markers.length === 0 &&
+      JSON.stringify(scan2).indexOf("2.5") === -1 && JSON.stringify(scan2).indexOf("hoursToday") === -1);
+  }
+
+  {
+    const w = memWorld([["user prefers short answers", "comms"]], "I prefer short answers.");
+    ok("7.5 an exact duplicate of an approved memory is not proposed again",
+      w.scan.candidates.length === 0 && w.scan.markers.length === 0 && w.scan.duplicates.length === 1 &&
+      w.scan.duplicates[0].text === "user prefers short answers" &&
+      /an approved memory this agent already has/.test(w.scan.duplicates[0].duplicateOf));
+  }
+
+  {
+    const w = memWorld([["user studies maths in the morning", "study"]], "I study maths in the morning every day.");
+    ok("7.6 inflection and small additions are still recognised as duplicates (stemmed comparison)",
+      w.scan.candidates.length === 0 && w.scan.duplicates.length === 1 &&
+      /an approved memory this agent already has/.test(w.scan.duplicates[0].duplicateOf));
+  }
+
+  {
+    const a = memWorld([["user studies maths in the morning", "study"]], "I study physics in the evening.");
+    const b = memWorld([["user prefers short answers", "comms"]], "My favourite subject is chemistry.");
+    ok("7.7 genuinely different statements are NOT suppressed as duplicates",
+      a.scan.duplicates.length === 0 && a.scan.candidates.length === 1 &&
+      b.scan.duplicates.length === 0 && b.scan.candidates.length === 1);
+  }
+
+  {
+    const w = memWorld([], "My name is Aalim. My name is Aalim, please call me Aalim.");
+    ok("7.8 the same statement twice in one turn collapses into a single candidate",
+      w.scan.candidates.length === 1 && w.scan.duplicates.length === 1 &&
+      /another statement in this same turn/.test(w.scan.duplicates[0].duplicateOf));
+  }
+
+  {
+    const w = memWorld([], "My name is Aalim.");
+    M.propose(w.m, "past", w.scan.candidates[0].text, "from-conversation");
+    const req2 = M.buildRequest(w.m, "past", w.c, "My name is Aalim.", []);
+    const scan2 = I.scanMemories(req2, I.retrieve(req2), w.d, w.m);
+    ok("7.9 a statement already waiting for approval is not proposed a second time",
+      scan2.pendingSize === 1 && scan2.candidates.length === 0 && scan2.duplicates.length === 1 &&
+      /a proposal already waiting for your approval/.test(scan2.duplicates[0].duplicateOf));
+  }
+
+  {
+    const w = memWorld([["user prefers short answers", "comms"]], "I prefer long detailed answers.");
+    const storeBefore = JSON.stringify(M.listMemories(w.m, { agent: "past" }));
+    ok("7.10 a contradiction is flagged with the existing memory quoted, and never auto-resolved",
+      w.scan.contradictions.length === 1 && w.scan.contradictions[0].dimension === "answer-length" &&
+      w.scan.contradictions[0].existingMemory === "user prefers short answers" &&
+      w.scan.contradictions[0].resolution === "needs-user-decision" &&
+      /you decide which statement is true/.test(w.scan.contradictions[0].note) &&
+      w.scan.candidates.length === 1 && JSON.stringify(M.listMemories(w.m, { agent: "past" })) === storeBefore);
+    ok("7.11 a contradiction is never mislabelled as a duplicate", w.scan.duplicates.length === 0);
+    ok("7.11b the flagged contradiction is explained to the user in the reply", (() => {
+      const t = I.replyFor(w.req, w.m).text;
+      return /Possible contradiction \(answer-length\) — you decide/.test(t) &&
+        t.indexOf('"user prefers short answers"') >= 0 && /Nothing was changed and nothing will be saved/.test(t);
+    })());
+  }
+
+  {
+    const w = memWorld([], "My name is Aalim.", "future");
+    M.addMemory(w.m, "past", "past-only note about school", "study");
+    ok("7.12 stores stay separate: scanning one agent never reads the other's memories",
+      I.ownApproved(w.m, "future", w.ctx).every(x => x.agent === "future") &&
+      I.ownApproved(w.m, "past", w.ctx).every(x => x.agent === "past") &&
+      JSON.stringify(I.ownApproved(w.m, "future", w.ctx)).indexOf("past-only note") === -1 &&
+      JSON.stringify(I.ownApproved(w.m, "past", w.ctx)).indexOf("future-only secret") === -1 &&
+      I.pendingFor(w.m, "future").every(x => x.agent === "future"));
+  }
+
+  {
+    const w = memWorld([], "My name is Aalim. I prefer long answers.");
+    const out = I.replyFor(w.req, w.m);
+    ok("7.13 the other agent's private memory appears nowhere: not in the scan, markers, reasoning or reply",
+      JSON.stringify(w.scan).indexOf("future-only secret") === -1 &&
+      JSON.stringify(out.memoryScan.markers).indexOf("future-only secret") === -1 &&
+      out.text.indexOf("future-only secret") === -1 &&
+      JSON.stringify(out.reasoning).indexOf("future-only secret") === -1);
+  }
+
+  {
+    const w = memWorld([], "My favourite subject is chemistry.", "past");
+    M.addMemory(w.m, "future", 'user stated: "My favourite subject is chemistry, noted by the future agent."', "study");
+    const req2 = M.buildRequest(w.m, "past", w.c, "My favourite subject is chemistry.", []);
+    const scan2 = I.scanMemories(req2, I.retrieve(req2), w.d, w.m);
+    ok("7.13b a match against the OTHER agent's memory is neither suppressed nor quoted",
+      scan2.candidates.length === 1 && scan2.duplicates.length === 0 && scan2.contradictions.length === 0 &&
+      JSON.stringify(scan2).indexOf("noted by the future agent") === -1 &&
+      scan2.ownStoreSize === 0);
+  }
+
+  ok("7.14 markers are parsed by index.html's existing harvest regex into exactly the intended text", (() => {
+    if (uiSrc.indexOf("[memory:\\s*([^\\]]+)") === -1) return false;    /* UI contract changed → fail loudly */
+    const w = memWorld([], "My name is Aalim. I prefer long detailed answers.");
+    const got = harvest(I.replyFor(w.req, w.m).text);
+    return got.length === 2 && got[0] === 'user stated: "My name is Aalim."' &&
+      got[1] === 'user stated: "I prefer long detailed answers."' && got.every(t => t === I.sanitizeMarker(t));
+  })());
+
+  ok("7.15 marker text is sanitized: no brackets, no newlines, capped, and it cannot nest a marker", (() => {
+    const t = I.sanitizeMarker('line one\nline two [memory: nested] with [brackets] ' + new Array(401).join("x"));
+    return t.indexOf("[") === -1 && t.indexOf("]") === -1 && !/[\n\r\t]/.test(t) && t.length <= 300 &&
+      (t.match(/memory:/g) || []).length === 1 && !/  /.test(t);
+  })());
+
+  {
+    const w = memWorld([], "My name is Aalim. I live in Balasore. My goal is to crack JEE. I promise to study daily. I prefer short answers.");
+    ok("7.16 at most MAX_CANDIDATES per turn, chosen deterministically by value then order, overflow reported",
+      w.scan.candidates.length === I.MAX_CANDIDATES && w.scan.candidates.every(c => c.value === "high") &&
+      w.scan.candidates.map(c => c.rule).join(",") === "name,origin,goal" &&
+      w.scan.skipped.length === 2 && w.scan.skipped.every(x => /candidate limit for one turn/.test(x.reason)));
+    ok("7.17 the reply hands control to the user: markers, an explicit approval line, disclaimer still last", (() => {
+      const t = I.replyFor(w.req, w.m).text;
+      return /Memory candidates — I cannot save anything myself/.test(t) &&
+        /Approve, edit or reject each one in the Memory Manager/.test(t) &&
+        /nothing is stored until you approve/i.test(t) && t.indexOf("[memory: ") >= 0 &&
+        t.indexOf("Memory candidates") < t.indexOf(I.DISCLAIMER) &&
+        t.trim().slice(-I.DISCLAIMER.length) === I.DISCLAIMER;
+    })());
+  }
+
+  {   /* end to end through the untouched engine: propose → approve / reject */
+    const w = memWorld([], "My name is Aalim. I prefer long detailed answers.");
+    const before = M.listMemories(w.m, {}).length;
+    const res = await M.reply(w.m, w.c.id);
+    ok("7.18 replying alone stores nothing: zero new memories and zero proposals",
+      res.ok === true && res.replies.length === 1 && M.listMemories(w.m, {}).length === before &&
+      M.listProposals(w.m, "pending").length === 0);
+
+    let harvested = 0;
+    res.replies.forEach(rp => harvest(rp.text).forEach(t => { if (M.propose(w.m, rp.agent, t, "from-conversation")) harvested++; }));
+    const pend = M.listProposals(w.m, "pending");
+    ok("7.19 the existing harvest mechanism creates pending proposals for the right agent, still no memory",
+      harvested === 2 && pend.length === 2 && M.listMemories(w.m, {}).length === before &&
+      pend.every(x => x.agent === "past" && x.status === "pending" && x.category === "from-conversation" && x.text.trim().length > 0));
+
+    const ap = M.resolveProposal(w.m, pend[0].id, "approve");
+    ok("7.20 approval stores the memory for that agent only; the other agent's store is untouched",
+      ap.ok === true && ap.memory.agent === "past" && ap.memory.source === "proposal" && ap.memory.text === pend[0].text &&
+      M.listMemories(w.m, { agent: "past" }).length === 1 && M.listMemories(w.m, { agent: "future" }).length === 1);
+
+    const rj = M.resolveProposal(w.m, pend[1].id, "reject");
+    ok("7.21 rejection stores nothing anywhere and records the user's decision",
+      rj.ok === true && rj.memory === null && M.listMemories(w.m, { agent: "past" }).length === 1 &&
+      M.listMemories(w.m, { agent: "future" }).length === 1 &&
+      M.listProposals(w.m, "rejected").length === 1 && M.listProposals(w.m, "pending").length === 0);
+
+    const dump = M.exportAll(w.m);
+    const back = M.importAll(dump, M.defaultState(), "replace");
+    ok("7.22 an approved memory survives an export/import round-trip with its text, category and owner",
+      back.ok === true && M.listMemories(back.state, { agent: "past" }).length === 1 &&
+      M.listMemories(back.state, { agent: "past" })[0].text === ap.memory.text &&
+      M.listMemories(back.state, { agent: "future" })[0].text === "future-only secret memory about the family");
+
+    const merged = M.importAll(dump, back.state, "merge");
+    ok("7.23 re-importing the same backup never duplicates an approved memory",
+      merged.ok === true && M.listMemories(merged.state, { agent: "past" }).length === 1 &&
+      M.listMemories(merged.state, { agent: "future" }).length === 1);
+  }
+
+  {   /* the user's edit wins over the layer's wording */
+    const w = memWorld([], "My name is Aalim.");
+    const res = await M.reply(w.m, w.c.id);
+    const got = harvest(res.replies[0].text);
+    ok("7.26a the reply yielded exactly one harvestable marker", got.length === 1);
+    const pr = got.length ? M.propose(w.m, "past", got[0], "from-conversation") : null;
+    const ed = pr ? M.resolveProposal(w.m, pr.id, "edit", "the user's name is Aalim, spelled with one L") : { ok: false };
+    ok("7.26 the user's edit replaces the layer's wording verbatim",
+      !!pr && ed.ok === true && ed.memory.text === "the user's name is Aalim, spelled with one L" &&
+      ed.memory.text.indexOf("user stated") === -1 && M.listProposals(w.m, "pending").length === 0);
+  }
+
+  {   /* both agents answering: no cross-leak in either reply */
+    const w = memWorld([["past-only note about school", "study"]], "hello", "past");
+    w.m.prefs.respondMode = "both";
+    M.addMessage(w.m, w.c.id, { role: "user", text: "what do you remember about me?" });
+    const res = await M.reply(w.m, w.c.id);
+    const past = res.replies.find(x => x.agent === "past"), fut = res.replies.find(x => x.agent === "future");
+    ok("7.27 with both agents answering, neither reply leaks the other's private memory",
+      res.replies.length === 2 &&
+      past.text.indexOf("past-only note about school") >= 0 && past.text.indexOf("future-only secret") === -1 &&
+      fut.text.indexOf("future-only secret") >= 0 && fut.text.indexOf("past-only note about school") === -1);
+  }
+
+  } catch (err) {
+    /* a crash is a failure, not a silence: report it and still print every
+       result collected so far, then exit non-zero */
+    results.push("FAIL | the suite crashed before finishing: " + ((err && err.message) || err));
+  }
   const fails = results.filter(r => r.startsWith("FAIL"));
   console.log(results.join("\n"));
   console.log("\n" + (results.length - fails.length) + "/" + results.length + " passed");
