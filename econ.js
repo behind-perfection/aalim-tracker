@@ -62,6 +62,23 @@
   function defaultWellbeing() {
     return { enabled: false, screenGoals: [], habitLog: [], focusLog: [], milestones: [] };
   }
+  /* ------------------------------------------------------- Aalim Bank defs
+     Zero interest is structural: there is no rate, fee, due-date or penalty
+     field anywhere in this schema, so none can ever be charged. */
+  function defaultBankSettings() {
+    return {
+      maxIntentionalPerLoan: 20,       /* coins — small, deliberate spending money */
+      maxOutstanding: 100,             /* overall cap on coins owed at one time */
+      allowShortfall: true,            /* offer a loan at checkout when balance is short */
+      allowIntentional: true,
+      allowOveruse: true,              /* accidental time-limit overrun, user-recorded */
+      challengeRewardDefault: 10,      /* coins released when a challenge is approved */
+      passMarkPct: 60,                 /* reserved for a future quiz mastery mode */
+      assessmentSize: 5                /* reserved for a future quiz mastery mode */
+    };
+  }
+  function defaultBank() { return { settings: defaultBankSettings(), loans: [], challenges: [] }; }
+
   function defaults() {
     return {
       version: VERSION,
@@ -78,7 +95,8 @@
         annualInflationRate: null,       /* null = user has not provided one */
         additionalGrowthRate: 0.04,
         calculationHistory: []
-      }
+      },
+      bank: defaultBank()
     };
   }
 
@@ -97,7 +115,12 @@
   }
 
   /* -------------------------------------------------------------- ledger */
-  var WALLET_SIGN = { earn: 1, spend: -1, refund: 1, save: -1, withdraw: 1, adjust: 0 };
+  /* "loan" and "repay" are Aalim Bank. They MUST be listed here: normTx() drops
+     any transaction whose type is unknown, so an unregistered type would be
+     silently deleted on every load, merge and import. recompute() counts only
+     earn/spend/refund into totalEarned/totalSpent, so borrowing never inflates
+     the wage statistics. */
+  var WALLET_SIGN = { earn: 1, spend: -1, refund: 1, save: -1, withdraw: 1, adjust: 0, loan: 1, repay: -1 };
   function txWallet(t) {
     var a = int(t.amount);
     if (t.type === "adjust") return a;               /* signed correction */
@@ -979,6 +1002,75 @@
       calculationHistory: hist
     };
 
+    /* Aalim Bank — additive: a ledger saved before this feature simply gets an
+       empty bank, and every stored figure is re-sanitised on the way in. */
+    var bk = x.bank || {};
+    var bks = (bk.settings && typeof bk.settings === "object") ? bk.settings : {};
+    var bsd = defaultBankSettings();
+    var numOr = function (v, dflt) { return v === undefined || v === null || v === "" ? dflt : pos(v); };
+    var boolOr = function (v, dflt) { return v === undefined ? dflt : !!v; };
+    var LOANS = [], seenLn = {};
+    A(bk.loans).forEach(function (l) {
+      if (!l || typeof l !== "object" || !l.id || seenLn[l.id]) return;
+      var ty = String(l.type || "intentional");
+      if (LOAN_TYPES.indexOf(ty) < 0) ty = "intentional";
+      LOANS.push({
+        id: String(l.id), ts: Number(l.ts) || 0,
+        date: /^\d{4}-\d{2}-\d{2}$/.test(String(l.date || "")) ? String(l.date) : "",
+        /* magnitude only: a hostile negative amount can never become a credit */
+        amount: pos(Math.abs(int(l.amount))), type: ty,
+        purpose: String(l.purpose || "").slice(0, 200),
+        activityId: String(l.activityId || "").slice(0, 60),
+        activityName: String(l.activityName || "").slice(0, 80),
+        limitDaily: pos(l.limitDaily), actualMins: pos(l.actualMins), excessMins: pos(l.excessMins),
+        purchaseId: String(l.purchaseId || "").slice(0, 60), txId: String(l.txId || "").slice(0, 60),
+        note: String(l.note || "").slice(0, 300)
+      });
+      /* a loan of zero coins is not a loan: only a foreign or hostile payload can
+         produce one, and dropping it can never lose real money because takeLoan()
+         refuses every amount that is not at least 1 */
+      if (!(LOANS[LOANS.length - 1].amount > 0)) { LOANS.pop(); return; }
+      seenLn[l.id] = 1;
+    });
+    var CHS = [], seenCh = {};
+    A(bk.challenges).forEach(function (c) {
+      if (!c || typeof c !== "object" || !c.id || seenCh[c.id]) return;
+      if (!String(c.title || "").trim()) return;   /* a challenge with nothing to complete */
+      var st2 = String(c.status || "available");
+      if (CHALLENGE_STATUSES.indexOf(st2) < 0) st2 = "available";
+      var dm = String(c.masteryMode || "self-assessment");
+      if (MASTERY_MODES.indexOf(dm) < 0) dm = "self-assessment";
+      var df = String(c.difficulty || "medium");
+      if (DIFFICULTIES.indexOf(df) < 0) df = "medium";
+      CHS.push({
+        id: String(c.id), title: String(c.title || "Challenge").slice(0, 140),
+        subject: String(c.subject || "").slice(0, 60), chapter: String(c.chapter || "").slice(0, 140),
+        kind: String(c.kind || "custom").slice(0, 40), difficulty: df,
+        criteria: String(c.criteria || "").slice(0, 400), reward: pos(c.reward),
+        status: st2, masteryMode: dm, custom: !!c.custom,
+        evidence: String(c.evidence || "").slice(0, 800),
+        rejectReason: String(c.rejectReason || "").slice(0, 300),
+        createdAt: Number(c.createdAt) || 0, startedAt: Number(c.startedAt) || 0,
+        submittedAt: Number(c.submittedAt) || 0, completedAt: Number(c.completedAt) || 0,
+        rejectedAt: Number(c.rejectedAt) || 0
+      });
+      seenCh[c.id] = 1;
+    });
+    e.bank = {
+      settings: {
+        maxIntentionalPerLoan: numOr(bks.maxIntentionalPerLoan, bsd.maxIntentionalPerLoan),
+        maxOutstanding: numOr(bks.maxOutstanding, bsd.maxOutstanding),
+        allowShortfall: boolOr(bks.allowShortfall, bsd.allowShortfall),
+        allowIntentional: boolOr(bks.allowIntentional, bsd.allowIntentional),
+        allowOveruse: boolOr(bks.allowOveruse, bsd.allowOveruse),
+        challengeRewardDefault: numOr(bks.challengeRewardDefault, bsd.challengeRewardDefault),
+        passMarkPct: numOr(bks.passMarkPct, bsd.passMarkPct),
+        assessmentSize: numOr(bks.assessmentSize, bsd.assessmentSize)
+      },
+      loans: LOANS,
+      challenges: CHS
+    };
+
     e.version = VERSION;
     return recompute(e);
   }
@@ -989,6 +1081,23 @@
     (list || []).forEach(function (i) {
       if (!i || !i[key] || seen[i[key]]) return;
       seen[i[key]] = 1; out.push(i);
+    });
+    return out;
+  }
+  /* One achievement, one record. A merge drops a challenge whose achievement key
+     OR whose bare title has already arrived, so the same chapter challenge cannot
+     sneak in a second time with a different subject/chapter annotation and be
+     approved (and paid) all over again. */
+  function byKey(list) {
+    var out = [], seenKey = {}, seenTitle = {};
+    (list || []).forEach(function (c) {
+      if (!c) return;
+      var k = challengeKey(c), tt = String(c.title || "").toLowerCase().replace(/\s+/g, " ").trim();
+      if (k && seenKey[k]) return;
+      if (tt && seenTitle[tt]) return;
+      if (k) seenKey[k] = 1;
+      if (tt) seenTitle[tt] = 1;
+      out.push(c);
     });
     return out;
   }
@@ -1010,6 +1119,14 @@
         focusLog: byId(a.wellbeing.focusLog.concat(b.wellbeing.focusLog), "id"),
         milestones: byId(a.wellbeing.milestones.concat(b.wellbeing.milestones), "id")
       },
+      bank: {
+        /* local (a) wins on settings, mirroring the app-wide convention */
+        settings: Object.assign({}, b.bank.settings, a.bank.settings),
+        loans: byId(a.bank.loans.concat(b.bank.loans), "id"),
+        /* deduped by id AND by achievement, so one chapter challenge created
+           independently on two devices stays a single record */
+        challenges: byKey(byId(a.bank.challenges.concat(b.bank.challenges), "id"))
+      },
       absoluteInvestment: {
         entries: byId(a.absoluteInvestment.entries.concat(b.absoluteInvestment.entries), "id"),
         annualInflationRate: a.absoluteInvestment.annualInflationRate !== null ? a.absoluteInvestment.annualInflationRate : b.absoluteInvestment.annualInflationRate,
@@ -1018,6 +1135,490 @@
       }
     });
     return recompute(e);
+  }
+
+  /* ============================================================ AALIM BANK
+     Borrowing and repayment inside the ONE existing ledger.
+
+     Design guarantees, enforced here rather than by convention:
+       * Zero interest — the schema has no rate, fee, due-date or penalty field,
+         so there is nothing to charge and nothing can compound.
+       * One balance — a loan is a normal wallet movement (type "loan") and a
+         repayment is another (type "repay"). Outstanding amounts are DERIVED
+         from the ledger, never stored, so they cannot drift out of sync.
+       * No daily-limit bypass — nothing here ever writes purchasedTime,
+         limitDaily or the activity catalogue. A loan cannot buy minutes, so
+         buy()'s "daily-limit" refusal stands exactly as it was.
+       * Nothing silent — every loan and every repayment needs explicit
+         confirmation from the caller, and every refusal is reported with a
+         reason instead of quietly doing nothing.
+       * No debt punishment — no negative balances, no automatic deductions,
+         no wages intercepted. */
+  var LOAN_TYPES = ["shortfall", "intentional", "overuse"];
+  var LOAN_LABEL = { shortfall: "Insufficient balance", intentional: "Intentional", overuse: "Accidental overuse" };
+  var CHALLENGE_STATUSES = ["available", "in-progress", "submitted", "approved", "rejected"];
+  var MASTERY_MODES = ["self-assessment", "quiz", "status"];
+  var DIFFICULTIES = ["easy", "medium", "hard"];
+
+  function ensureBank(e) {
+    if (!e.bank || typeof e.bank !== "object") e.bank = defaultBank();
+    if (!e.bank.settings || typeof e.bank.settings !== "object") e.bank.settings = defaultBankSettings();
+    var sd = defaultBankSettings(), k;
+    for (k in sd) if (e.bank.settings[k] === undefined) e.bank.settings[k] = sd[k];
+    if (!Array.isArray(e.bank.loans)) e.bank.loans = [];
+    if (!Array.isArray(e.bank.challenges)) e.bank.challenges = [];
+    return e.bank;
+  }
+  function bankSettings(e) { return ensureBank(e).settings; }
+  function loanById(e, lid) {
+    ensureBank(e);
+    for (var i = 0; i < e.bank.loans.length; i++) if (e.bank.loans[i].id === String(lid)) return e.bank.loans[i];
+    return null;
+  }
+  /* The identity of an achievement is what it asks for, not the random id this
+     device happened to generate. Keying the reward claim on it means the same
+     chapter challenge added on two devices can still only ever pay ONCE after a
+     merge — one reward per achievement, whichever device recorded it. */
+  function challengeKey(c) {
+    if (!c) return "";
+    return (String(c.title || "") + "|" + String(c.subject || "") + "|" + String(c.chapter || ""))
+      .toLowerCase().replace(/\s+/g, " ").trim();
+  }
+  function challengeRef(c) { return "bankch:" + challengeKey(c); }
+  function challengeById(e, cid) {
+    ensureBank(e);
+    for (var i = 0; i < e.bank.challenges.length; i++) if (e.bank.challenges[i].id === String(cid)) return e.bank.challenges[i];
+    return null;
+  }
+
+  /* ------------------------------- repayments are ledger rows, not counters */
+  function repaymentsFor(e, lid) {
+    var p = "bankrepay:" + String(lid) + "|";
+    return e.transactions.filter(function (t) { return t.type === "repay" && t.ref && t.ref.indexOf(p) === 0; })
+      .slice().sort(function (a, b) { return (a.ts || 0) - (b.ts || 0); });
+  }
+  function repaidFor(e, lid) {
+    return repaymentsFor(e, lid).reduce(function (s, t) { return s + (t.amount || 0); }, 0);
+  }
+  function outstandingFor(e, lid) {
+    var l = loanById(e, lid);
+    if (!l) return 0;
+    return Math.max(0, (l.amount || 0) - repaidFor(e, l.id));
+  }
+  function repaidUpTo(e, lid, ts) {
+    return repaymentsFor(e, lid).filter(function (t) { return (t.ts || 0) <= (ts || 0); })
+      .reduce(function (s, t) { return s + (t.amount || 0); }, 0);
+  }
+
+  /* ------------------------------------------------------------- summaries */
+  function bankStats(e) {
+    ensureBank(e);
+    var totalOutstanding = 0, totalBorrowed = 0, totalRepaid = 0, open = 0, cleared = 0, byType = {};
+    LOAN_TYPES.forEach(function (t) { byType[t] = { count: 0, borrowed: 0, outstanding: 0 }; });
+    e.bank.loans.forEach(function (l) {
+      var r = repaidFor(e, l.id), out = Math.max(0, (l.amount || 0) - r);
+      totalBorrowed += (l.amount || 0); totalRepaid += r; totalOutstanding += out;
+      if (byType[l.type]) { byType[l.type].count++; byType[l.type].borrowed += (l.amount || 0); byType[l.type].outstanding += out; }
+      if (out > 0) open++; else cleared++;
+    });
+    var cap = Math.max(0, bankSettings(e).maxOutstanding || 0);
+    return {
+      totalOutstanding: totalOutstanding,
+      availableCredit: Math.max(0, cap - totalOutstanding),
+      maxOutstanding: cap,
+      totalBorrowed: totalBorrowed,
+      totalRepaid: totalRepaid,
+      activeLoans: open,
+      clearedLoans: cleared,
+      loanCount: e.bank.loans.length,
+      byType: byType
+    };
+  }
+  function bankView(e) {
+    ensureBank(e);
+    var st = bankStats(e);
+    var loans = e.bank.loans.slice().sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); })
+      .map(function (l) {
+        var rep = repaidFor(e, l.id);
+        return {
+          id: l.id, ts: l.ts, date: l.date || "", amount: l.amount, type: l.type,
+          typeLabel: LOAN_LABEL[l.type] || l.type,
+          purpose: l.purpose, activityId: l.activityId, activityName: l.activityName,
+          limitDaily: l.limitDaily, actualMins: l.actualMins, excessMins: l.excessMins,
+          purchaseId: l.purchaseId, note: l.note,
+          repaid: rep, outstanding: Math.max(0, l.amount - rep),
+          status: (l.amount - rep) > 0 ? "open" : "cleared",
+          repayments: repaymentsFor(e, l.id).map(function (t) {
+            return { id: t.id, ts: t.ts, date: t.date, amount: t.amount, note: t.note || "" };
+          })
+        };
+      });
+    var challenges = e.bank.challenges.slice().sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); })
+      .map(function (c) {
+        return {
+          id: c.id, title: c.title, subject: c.subject, chapter: c.chapter, difficulty: c.difficulty,
+          criteria: c.criteria, reward: c.reward, status: c.status, masteryMode: c.masteryMode,
+          custom: !!c.custom, evidence: c.evidence, rejectReason: c.rejectReason, kind: c.kind,
+          createdAt: c.createdAt, startedAt: c.startedAt, submittedAt: c.submittedAt,
+          completedAt: c.completedAt, rejectedAt: c.rejectedAt,
+          paid: !!c.completedAt && claimed(e, challengeRef(c), "challenge")
+        };
+      });
+    return {
+      settings: Object.assign({}, e.bank.settings),
+      stats: st,
+      walletBalance: e.wallet.balance,
+      loans: loans,
+      challenges: challenges,
+      available: challenges.filter(function (c) { return c.status === "available"; }),
+      open: loans.filter(function (l) { return l.status === "open"; }),
+      repayments: e.transactions.filter(function (t) { return t.type === "repay"; })
+        .slice().sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); })
+        .map(function (t) {
+          var lid = String(t.ref || "").replace(/^bankrepay:/, "").split("|")[0];
+          var l = loanById(e, lid);
+          return {
+            id: t.id, ts: t.ts, date: t.date, amount: t.amount, loanId: lid, note: t.note || "",
+            loanType: l ? (LOAN_LABEL[l.type] || l.type) : "",
+            outstandingAfter: l ? Math.max(0, l.amount - repaidUpTo(e, lid, t.ts)) : 0
+          };
+        })
+    };
+  }
+
+  /* --------------------------------------------------------- loan capacity */
+  function shortfallFor(e, price) {
+    var p = pos(price);
+    if (p <= 0) return 0;
+    return Math.max(0, p - Math.max(0, e.wallet.balance || 0));
+  }
+  /* Accidental overuse is costed at the activity's own configured price and
+     rounded UP to whole coins — never less than the time actually used, and
+     never a fraction that would quietly under-charge. */
+  function overuseCost(act, excessMins) {
+    var ex = pos(excessMins);
+    if (!act || ex <= 0) return 0;
+    return Math.max(1, Math.ceil(priceFor(act, ex)));
+  }
+
+  /* ------------------------------------------------------------ takeLoan
+     spec = { type, amount, purpose, note, activityId, limitDaily, actualMins,
+              price, purchaseId, confirmed, date, loanId }
+     Returns { ok:false, why } on any refusal — it never half-writes. */
+  function takeLoan(e, spec) {
+    ensureBank(e);
+    spec = spec || {};
+    var st = bankSettings(e);
+    var type = String(spec.type || "");
+    if (LOAN_TYPES.indexOf(type) < 0) return { ok: false, why: "unknown-loan-type" };
+
+    /* Nothing is ever created silently: the UI must have shown the user what
+       they are agreeing to and passed that confirmation back in. */
+    if (spec.confirmed !== true) return { ok: false, why: "not-confirmed" };
+    if (type === "shortfall" && !st.allowShortfall) return { ok: false, why: "loans-disabled" };
+    if (type === "intentional" && !st.allowIntentional) return { ok: false, why: "loans-disabled" };
+    if (type === "overuse" && !st.allowOveruse) return { ok: false, why: "loans-disabled" };
+
+    var act = spec.activityId ? catalogGet(e, spec.activityId) : null;
+    if (spec.activityId && !act) return { ok: false, why: "unknown-activity" };
+    if (act && isEssential(act)) return { ok: false, why: "essential-never-purchasable" };
+    if (isEssential({ name: String(spec.purpose || "") })) return { ok: false, why: "essential-never-purchasable" };
+
+    var amount = 0, limitDaily = 0, actualMins = 0, excessMins = 0;
+
+    if (type === "intentional") {
+      amount = Math.floor(Number(spec.amount));
+      if (!(amount > 0)) return { ok: false, why: "bad-amount" };
+      if (amount > pos(st.maxIntentionalPerLoan)) return { ok: false, why: "over-per-loan-cap" };
+    } else if (type === "shortfall") {
+      var need = shortfallFor(e, spec.price);
+      amount = Math.floor(Number(spec.amount));
+      if (!(amount > 0)) amount = need;
+      if (!(amount > 0)) return { ok: false, why: "no-shortfall" };
+      /* a shortfall loan covers the gap and nothing more */
+      if (amount > need) return { ok: false, why: "over-shortfall" };
+    } else {
+      /* accidental overuse — recorded by the user, never inferred */
+      if (!act) return { ok: false, why: "unknown-activity" };
+      limitDaily = pos(spec.limitDaily === undefined ? act.limitDaily : spec.limitDaily);
+      actualMins = pos(spec.actualMins);
+      if (!(actualMins > 0)) return { ok: false, why: "bad-usage" };
+      excessMins = Math.max(0, actualMins - limitDaily);
+      if (excessMins <= 0) return { ok: false, why: "no-excess" };   /* inside the limit: no loan, no charge */
+      amount = overuseCost(act, excessMins);
+      /* the cost may only be what the activity's own price says */
+      if (spec.amount !== undefined && spec.amount !== null && spec.amount !== "" &&
+          Math.floor(Number(spec.amount)) !== amount) return { ok: false, why: "bad-price" };
+    }
+
+    if (!(amount > 0)) return { ok: false, why: "bad-amount" };
+
+    var stats = bankStats(e);
+    if (stats.totalOutstanding + amount > stats.maxOutstanding) return { ok: false, why: "over-total-cap" };
+
+    /* idempotent: repeating the same loanId returns the same loan, never a
+       second one, and never a second wallet movement. */
+    var lid = spec.loanId ? String(spec.loanId) : id("loan");
+    var txid = "txl-" + lid;
+    var existed = loanById(e, lid);
+    if (existed) return { ok: true, loan: Object.assign({}, existed), duplicate: true, outstanding: outstandingFor(e, lid) };
+    var before = e.transactions.length;
+    addTx(e, "loan", amount, {
+      id: txid, ref: "bankloan:" + lid, date: spec.date || todayStr(),
+      source: "bank", note: String(spec.purpose || ("Aalim Bank · " + (LOAN_LABEL[type] || type))).slice(0, 200)
+    });
+    if (e.transactions.length === before) return { ok: false, why: "ledger-rejected" };
+
+    var loan = {
+      id: lid, ts: Date.now(), date: spec.date || todayStr(), amount: amount, type: type,
+      purpose: String(spec.purpose || "").slice(0, 200),
+      activityId: act ? act.id : "", activityName: act ? act.name : "",
+      limitDaily: limitDaily, actualMins: actualMins, excessMins: excessMins,
+      purchaseId: String(spec.purchaseId || "").slice(0, 60), txId: txid,
+      note: String(spec.note || "").slice(0, 300)
+    };
+    e.bank.loans.push(loan);
+    return {
+      ok: true, loan: Object.assign({}, loan), outstanding: amount,
+      tx: Object.assign({}, e.transactions[e.transactions.length - 1])
+    };
+  }
+
+  /* ----------------------------------------------------------- repayLoan
+     amount may be partial or full. It can never exceed what is still owed,
+     never exceed the wallet, and never drive a balance negative. Earnings are
+     never touched automatically — this only runs on an explicit request. */
+  function repayLoan(e, lid, amount, opts) {
+    ensureBank(e);
+    opts = opts || {};
+    var l = loanById(e, lid);
+    if (!l) return { ok: false, why: "unknown-loan" };
+
+    var rid = opts.repaymentId ? String(opts.repaymentId) : id("repay");
+    var txid = "txrp-" + l.id + "-" + rid;
+    var ref = "bankrepay:" + l.id + "|" + rid;
+    /* An explicit repayment id that is already in the ledger IS this repayment:
+       a double-click, a retry or a cloud merge. It is detected before every
+       other check so the caller gets the honest reason, and nothing is ever
+       written twice. */
+    var seenTx = null;
+    e.transactions.forEach(function (t) { if (t.id === txid) seenTx = t; });
+    if (seenTx) {
+      return {
+        ok: false, why: "duplicate-repayment", duplicate: true,
+        outstanding: outstandingFor(e, l.id), walletBalance: e.wallet.balance,
+        tx: Object.assign({}, seenTx)
+      };
+    }
+
+    var owed = outstandingFor(e, l.id);
+    if (owed <= 0) return { ok: false, why: "already-cleared" };
+    var want = Math.floor(Number(amount));
+    if (opts.full === true) want = owed;
+    if (!(want > 0)) return { ok: false, why: "bad-amount" };
+    if (want > owed) return { ok: false, why: "over-repayment" };
+    if (want > Math.max(0, e.wallet.balance || 0)) return { ok: false, why: "insufficient" };
+    if (opts.confirmed !== true) return { ok: false, why: "not-confirmed" };
+
+    var before = e.transactions.length;
+    addTx(e, "repay", want, {
+      id: txid, ref: ref, date: opts.date || todayStr(), source: "bank",
+      note: String(opts.note || ("Repayment · " + (LOAN_LABEL[l.type] || l.type))).slice(0, 200)
+    });
+    /* a repeated repaymentId writes nothing new, so a double-click can never
+       take the same coins twice */
+    if (e.transactions.length === before) return { ok: false, why: "duplicate-repayment" };
+    var remaining = outstandingFor(e, l.id);
+    return {
+      ok: true, amount: want, outstanding: remaining, cleared: remaining <= 0,
+      loanId: l.id, walletBalance: e.wallet.balance,
+      tx: Object.assign({}, e.transactions[e.transactions.length - 1])
+    };
+  }
+  function bankAdjustSettings(e, patch) {
+    ensureBank(e);
+    patch = patch || {};
+    var st = e.bank.settings, sd = defaultBankSettings(), k;
+    for (k in sd) {
+      if (patch[k] === undefined) continue;
+      st[k] = typeof sd[k] === "boolean" ? !!patch[k] : pos(patch[k]);
+    }
+    return Object.assign({}, st);
+  }
+
+  /* ===================== academic challenges (repayment by achievement) ====
+     A challenge pays for COMPLETED achievement, never for hours spent. Starting
+     one, or leaving it open, pays nothing; only an explicit approval does, and
+     claim() guarantees one reward per challenge forever — across reloads,
+     imports and cloud merges. */
+  var CHALLENGE_PRESETS = [
+    { kind: "chapter", difficulty: "medium", subject: "", chapter: "",
+      title: "Complete a whole textbook chapter + mastery assessment",
+      criteria: "Finish every section of one chapter and score well on a mastery check covering all of it." },
+    { kind: "chemistry", difficulty: "hard", subject: "Chemistry", chapter: "",
+      title: "Chemistry chapter — all equations and end-of-chapter questions",
+      criteria: "Write out every equation in the chapter and solve all the end-of-chapter questions unaided." },
+    { kind: "physics", difficulty: "hard", subject: "Physics", chapter: "",
+      title: "Physics chapter — concepts plus all numericals solved",
+      criteria: "State the chapter's concepts in your own words and solve every numerical, showing working." },
+    { kind: "maths", difficulty: "hard", subject: "Mathematics", chapter: "",
+      title: "Mathematics chapter — every exercise completed",
+      criteria: "Complete all exercises in the chapter, including the miscellaneous set, with no skipped questions." },
+    { kind: "biology", difficulty: "medium", subject: "Biology", chapter: "",
+      title: "Biology chapter — all concepts and diagrams explained",
+      criteria: "Explain each concept and reproduce the labelled diagrams from memory." },
+    { kind: "history", difficulty: "medium", subject: "History", chapter: "",
+      title: "History chapter — answered in board-exam style",
+      criteria: "Answer the chapter's questions in full board-exam style, with dates, causes and consequences." },
+    { kind: "geography", difficulty: "medium", subject: "Geography", chapter: "",
+      title: "Geography chapter — maps drawn and concepts explained",
+      criteria: "Draw the required maps from memory and explain every concept in the chapter." },
+    { kind: "civics", difficulty: "medium", subject: "Political Science", chapter: "",
+      title: "Pol. Science / Economics chapter — full assessment passed",
+      criteria: "Complete a full assessment of the chapter covering definitions, reasoning and application." },
+    { kind: "revision", difficulty: "easy", subject: "", chapter: "",
+      title: "Revise an already-mastered chapter and pass a fresh assessment",
+      criteria: "Re-study a chapter you have mastered, then pass a NEW assessment you have not seen before." }
+  ];
+  function challengePresets() {
+    return CHALLENGE_PRESETS.map(function (p, i) {
+      return Object.assign({}, p, { presetIndex: i, id: "preset-" + i });
+    });
+  }
+  function addChallenge(e, spec) {
+    ensureBank(e);
+    spec = spec || {};
+    var preset = null, pIdx = -1;
+    if (spec.presetIndex !== undefined && spec.presetIndex !== null && String(spec.presetIndex) !== "") {
+      pIdx = pos(spec.presetIndex);
+      preset = CHALLENGE_PRESETS[pIdx] || null;
+      if (!preset) return { ok: false, why: "unknown-preset" };
+    }
+    /* a preset supplies its own title, criteria, subject and difficulty; the
+       caller may still override any of them for a custom challenge */
+    var title = String(spec.title || (preset ? preset.title : "")).trim().slice(0, 140);
+    if (!title) return { ok: false, why: "challenge-needs-title" };
+    var reward = (spec.reward === undefined || spec.reward === null || spec.reward === "")
+      ? pos(bankSettings(e).challengeRewardDefault) : pos(spec.reward);
+    if (reward <= 0) return { ok: false, why: "bad-reward" };
+    var diff = String(spec.difficulty || (preset ? preset.difficulty : "medium"));
+    if (DIFFICULTIES.indexOf(diff) < 0) diff = "medium";
+    var dm = String(spec.masteryMode || "self-assessment");
+    if (MASTERY_MODES.indexOf(dm) < 0) dm = "self-assessment";
+
+    /* one instance per achievement: the same title (or the same title, subject
+       and chapter) is refused, so nothing can be banked twice. */
+    var dupTitle = title.toLowerCase();
+    var subject = String(spec.subject || (preset ? preset.subject : "")).slice(0, 60);
+    var chapter = String(spec.chapter || (preset ? preset.chapter : "")).slice(0, 140);
+    var candidate = { title: title, subject: subject, chapter: chapter };
+    var candKey = challengeKey(candidate);
+    for (var i = 0; i < e.bank.challenges.length; i++) {
+      var c = e.bank.challenges[i];
+      if (challengeKey(c) === candKey || String(c.title || "").toLowerCase() === dupTitle) {
+        return { ok: false, why: "duplicate-challenge", existing: Object.assign({}, c) };
+      }
+    }
+    /* and an achievement that has already been PAID can never be added again,
+       even if its record was deleted or it arrived from another device */
+    if (claimed(e, challengeRef(candidate), "challenge")) return { ok: false, why: "challenge-already-rewarded" };
+    /* every challenge must say what counts as done — otherwise "completed" is
+       whatever feels good in the moment and the reward means nothing */
+    var criteria = String(spec.criteria || (preset ? preset.criteria : "")).trim().slice(0, 400);
+    if (!criteria) return { ok: false, why: "challenge-needs-criteria" };
+    var ch = {
+      id: spec.id ? String(spec.id) : id("ch"),
+      title: title,
+      subject: subject,
+      chapter: chapter,
+      kind: preset ? "preset-" + pIdx : String(spec.kind || "custom").slice(0, 40),
+      difficulty: diff,
+      criteria: criteria,
+      reward: reward,
+      status: "available",
+      masteryMode: dm,
+      custom: !preset,
+      evidence: "", rejectReason: "",
+      createdAt: Date.now(), startedAt: 0, submittedAt: 0, completedAt: 0, rejectedAt: 0
+    };
+    e.bank.challenges.push(ch);
+    return { ok: true, challenge: Object.assign({}, ch) };
+  }
+  function startChallenge(e, cid) {
+    var c = challengeById(e, cid);
+    if (!c) return { ok: false, why: "unknown-challenge" };
+    if (c.status !== "available") return { ok: false, why: "challenge-not-available" };
+    c.status = "in-progress"; c.startedAt = Date.now();
+    return { ok: true, challenge: Object.assign({}, c) };
+  }
+  /* Submitting is not approving: a self-assessed challenge needs the user's own
+     evidence note, and no reward is paid here. */
+  function submitChallenge(e, cid, evidence) {
+    var c = challengeById(e, cid);
+    if (!c) return { ok: false, why: "unknown-challenge" };
+    if (c.status === "submitted" || c.status === "approved") return { ok: false, why: "challenge-already-submitted" };
+    if (c.status !== "in-progress") return { ok: false, why: "challenge-not-started" };
+    if (c.masteryMode === "self-assessment") {
+      var ev = String(evidence === undefined || evidence === null ? "" : evidence).trim();
+      if (!ev) return { ok: false, why: "challenge-needs-evidence" };
+      if (ev.length < 10) return { ok: false, why: "challenge-evidence-too-short" };
+      c.evidence = ev.slice(0, 800);
+    } else if (evidence !== undefined && evidence !== null) {
+      c.evidence = String(evidence).slice(0, 800);
+    }
+    c.status = "submitted"; c.submittedAt = Date.now();
+    return { ok: true, challenge: Object.assign({}, c) };
+  }
+  /* Approval pays, exactly once, through the same claim ledger every other
+     reward in the app uses. */
+  function approveChallenge(e, cid) {
+    var c = challengeById(e, cid);
+    if (!c) return { ok: false, why: "unknown-challenge" };
+    if (c.status === "approved") return { ok: false, why: "challenge-already-approved" };
+    if (c.status !== "submitted") return { ok: false, why: "challenge-not-submitted" };
+    if (claimed(e, challengeRef(c), "challenge")) return { ok: false, why: "challenge-already-rewarded" };
+    var bal = e.wallet.balance;
+    var r = claim(e, challengeRef(c), "challenge", c.reward,
+      { note: "Challenge completed · " + c.title, source: "challenge" });
+    if (!r.ok) return { ok: false, why: r.why || "ledger-rejected" };
+    c.status = "approved"; c.completedAt = Date.now(); c.rejectReason = "";
+    return { ok: true, challenge: Object.assign({}, c), reward: c.reward, before: bal, after: e.wallet.balance, tx: r.tx };
+  }
+  /* Rejection is allowed and is not a punishment: nothing is deducted, the
+     challenge simply becomes available to attempt again. */
+  function rejectChallenge(e, cid, reason) {
+    var c = challengeById(e, cid);
+    if (!c) return { ok: false, why: "unknown-challenge" };
+    if (c.status === "approved") return { ok: false, why: "challenge-already-approved" };
+    if (c.status !== "submitted") return { ok: false, why: "challenge-not-submitted" };
+    c.status = "rejected"; c.rejectedAt = Date.now();
+    c.rejectReason = String(reason || "").slice(0, 300);
+    return { ok: true, challenge: Object.assign({}, c) };
+  }
+  function reopenChallenge(e, cid) {
+    var c = challengeById(e, cid);
+    if (!c) return { ok: false, why: "unknown-challenge" };
+    if (c.status === "approved") return { ok: false, why: "challenge-already-approved" };
+    if (claimed(e, challengeRef(c), "challenge")) return { ok: false, why: "challenge-already-rewarded" };
+    c.status = "in-progress"; c.rejectReason = "";
+    return { ok: true, challenge: Object.assign({}, c) };
+  }
+  function deleteChallenge(e, cid) {
+    var c = challengeById(e, cid);
+    if (!c) return { ok: false, why: "unknown-challenge" };
+    if (c.status === "approved") return { ok: false, why: "challenge-already-approved" };  /* a paid record is never deleted */
+    e.bank.challenges = e.bank.challenges.filter(function (x) { return x.id !== c.id; });
+    return { ok: true };
+  }
+  /* Safety net: the engine never raises a limit, so an intentional overrun is
+     refused here as well, not only inside buy(). */
+  function canExceedLimit(e, activityId, totalMins) {
+    var act = catalogGet(e, activityId);
+    if (!act) return { ok: false, why: "unknown-activity" };
+    if (isEssential(act)) return { ok: false, why: "essential-never-purchasable" };
+    var mins = pos(totalMins);
+    if (mins <= pos(act.limitDaily)) return { ok: true, allowed: true };
+    return { ok: false, why: "daily-limit", allowed: false, limitDaily: pos(act.limitDaily), requested: mins };
   }
 
   var ECO = {
@@ -1037,6 +1638,19 @@
     aiAddEntry: aiAddEntry, aiEditEntry: aiEditEntry, aiDeleteEntry: aiDeleteEntry,
     defaultWellbeing: defaultWellbeing, wbAddScreenGoal: wbAddScreenGoal, wbLogHabit: wbLogHabit,
     wbLogFocus: wbLogFocus, wbAddMilestone: wbAddMilestone, wbDelete: wbDelete, wbSummary: wbSummary,
+    /* aalim bank */
+    defaultBank: defaultBank, defaultBankSettings: defaultBankSettings,
+    bankSettings: bankSettings, bankView: bankView, bankStats: bankStats,
+    loanById: loanById, repaymentsFor: repaymentsFor, repaidFor: repaidFor,
+    outstandingFor: outstandingFor, shortfallFor: shortfallFor, overuseCost: overuseCost,
+    takeLoan: takeLoan, repayLoan: repayLoan, bankAdjustSettings: bankAdjustSettings,
+    challengePresets: challengePresets, addChallenge: addChallenge, startChallenge: startChallenge,
+    submitChallenge: submitChallenge, approveChallenge: approveChallenge,
+    rejectChallenge: rejectChallenge, reopenChallenge: reopenChallenge,
+    deleteChallenge: deleteChallenge, canExceedLimit: canExceedLimit,
+    challengeKey: challengeKey, challengeRef: challengeRef, challengeById: challengeById,
+    LOAN_TYPES: LOAN_TYPES, LOAN_LABEL: LOAN_LABEL, CHALLENGE_STATUSES: CHALLENGE_STATUSES,
+    MASTERY_MODES: MASTERY_MODES, DIFFICULTIES: DIFFICULTIES, CHALLENGE_PRESETS: CHALLENGE_PRESETS,
     analytics: analytics, reportJSON: reportJSON,
     aiSetInflation: aiSetInflation, aiSetGrowth: aiSetGrowth, aiCompute: aiCompute,
     aiSnapshot: aiSnapshot, aiDeleteSnapshot: aiDeleteSnapshot,

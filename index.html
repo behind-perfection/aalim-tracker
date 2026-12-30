@@ -126,6 +126,16 @@ body.fs-open{overflow:hidden}
 .ecoTabs button[aria-selected="true"]{background:#4f7cff;color:#fff;border-color:transparent;font-weight:600}
 .ecoPane{display:none}
 .ecoPane.active{display:block}
+/* ---- Aalim Bank: isolated class names, nothing above is modified ---- */
+.bankBox{border:1px solid var(--border);border-radius:12px;padding:12px;margin:12px 0;background:var(--card)}
+.bankBox>strong.bankH{display:block;margin-bottom:6px;font-size:14px}
+.bankShortfall{border-color:#4f7cff;box-shadow:0 0 0 1px #4f7cff33}
+.bankRow{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;padding:9px 0;border-top:1px solid var(--border)}
+.bankRow:first-of-type{border-top:none}
+.bankPrev{margin-top:8px;padding:8px 10px;border-radius:10px;background:#4f7cff14;border:1px solid #4f7cff44}
+.bankNote{font-size:12px;opacity:.75;margin-top:6px}
+.bankCh{border-top:1px solid var(--border);padding:10px 0}
+.bankCh:first-of-type{border-top:none}
 </style>
 <!-- lifequest.css is injected by lq-boot.js only when the game is first opened -->
 </head>
@@ -453,11 +463,13 @@ body.fs-open{overflow:hidden}
 <div class="card"><h2>🧾 Reward history</h2><p class="muted">Activity, date, amount, reward type and the source record for every coin earned. Corrections appear as separate audited adjustments — history is never rewritten.</p><div id="ecoHistory"></div></div>
 </div>
 <div id="ecoPane-market" class="ecoPane">
+<div id="ecoShortfall"></div>
 <div class="card"><h2>🛒 Time Marketplace</h2><p class="muted">Buy discretionary time with coins. Prices are relative priorities you control — never a measure of worth. Essentials (sleep, meals, prayer, rest, breaks) are free always and can never appear here. Purchases of 15 / 30 / 60 / 120 minutes; cancel before starting for a full refund.</p><div id="ecoMarket"></div></div>
 <div class="card"><h2>⏱️ Purchased time</h2><div id="ecoPurchases"></div></div>
 </div>
 <div id="ecoPane-bank" class="ecoPane">
 <div class="card"><h2>🏦 Savings</h2><div id="ecoSavings"></div></div>
+<div class="card"><h2>🏦 Aalim Bank</h2><p class="muted">Borrowing is a safety net, never a shortcut: zero interest, no fees, no due dates, nothing deducted automatically. A loan can never raise an activity's daily time limit — the limit you set stays exactly as it is.</p><div id="ecoBank"></div></div>
 <div class="card"><h2>🎯 Savings goals</h2><p class="muted">Saving is always your choice — nothing is deducted automatically, nothing is mandatory and nothing expires. Deleting a goal never destroys the coins saved toward it; they simply become unallocated savings.</p><div id="ecoGoals"></div></div>
 <div class="card"><h2>📜 Savings history</h2><div id="ecoSavHistory"></div></div>
 </div>
@@ -1940,16 +1952,23 @@ if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
     /* v90 self-update: when a newer service worker takes over, it tells this
        tab. Offer an "Update now" banner, and auto-apply while the app is in
        the background (every change is already saved, so reloading is safe). */
-    navigator.serviceWorker.addEventListener("message", (e) => {
-        const d = e.data || {};
-        if (d.type !== "aalim-sw-activated" || typeof d.cache !== "string") return;
-        const v = d.cache.replace("aalim-tracker-", "");
-        if (v === APP_VERSION) return;
-        if (swAutoReload || document.hidden) location.reload();
-        else swUpdateNotice(v);
-    });
+    navigator.serviceWorker.addEventListener("message", (e) => { swActivated(e.data); });
 }
 let swAutoReload = false, swUpdatePending = null;
+/* The update decision, kept as a pure-ish function so it can be tested: it
+   returns what it did. "reload" = a newer version took over and this page
+   refreshed itself; "banner:vX" = the user is offered an Update now button;
+   null = the message was not a version change for the code already loaded.
+   Behaviour is identical to the inline handler it replaced. */
+function swActivated(data) {
+    const d = data || {};
+    if (d.type !== "aalim-sw-activated" || typeof d.cache !== "string") return null;
+    const v = d.cache.replace("aalim-tracker-", "");
+    if (v === APP_VERSION) return null;
+    if (swAutoReload || document.hidden) { location.reload(); return "reload"; }
+    swUpdateNotice(v);
+    return "banner:" + v;
+}
 function swUpdateNotice(v) {
     swUpdatePending = v;
     let b = $("swUpBar");
@@ -5121,7 +5140,7 @@ function enforceLockedHubs() {
 enforceLockedHubs();
 try { new MutationObserver(enforceLockedHubs).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["onclick", "class", "data-h"] }); } catch (e) { }
 /* ===== Version label ===== */
-const APP_VERSION = "v99"; // keep in step with CACHE in sw.js
+const APP_VERSION = "v100"; // keep in step with CACHE in sw.js
 function paintVer() { ["appVer", "appVer2"].forEach(id => { const el = $(id); if (el)
     el.textContent = APP_VERSION + (navigator.onLine ? "" : " · offline"); }); }
 window.addEventListener("online", paintVer);
@@ -5481,9 +5500,441 @@ const ECO_WHY = {
     "bad-target": "The target must be at least 1 coin.",
     "not-found": "That record no longer exists.",
     "empty-name": "Give the activity a name first.",
-    "bad-price": "The price per 15 minutes must be at least 1 coin."
+    "bad-price": "The price per 15 minutes must be at least 1 coin.",
+    "not-confirmed": "Nothing was created — the loan needs your explicit confirmation first.",
+    "unknown-loan-type": "Choose shortfall, intentional or accidental overuse.",
+    "loans-disabled": "That kind of borrowing is switched off in your Aalim Bank settings.",
+    "over-per-loan-cap": "That is more than your per-loan limit allows.",
+    "over-total-cap": "That would pass your overall borrowing limit — repay part of what is outstanding first.",
+    "no-shortfall": "Your wallet already covers this — there is nothing to borrow.",
+    "over-shortfall": "A shortfall loan covers only the coins you are missing, never more.",
+    "no-excess": "That usage is inside your daily limit, so there is no excess to record and nothing to borrow.",
+    "bad-usage": "Enter the minutes you actually used (1 or more).",
+    "unknown-loan": "That loan no longer exists.",
+    "already-cleared": "That loan is already fully repaid — it can never be repaid twice.",
+    "over-repayment": "You cannot repay more than is still outstanding on that loan.",
+    "duplicate-repayment": "That repayment was already recorded — it can never be taken twice.",
+    "ledger-rejected": "The ledger refused that entry, so nothing was written.",
+    "challenge-needs-title": "Give the challenge a title first.",
+    "duplicate-challenge": "That challenge already exists — one achievement can only be rewarded once.",
+    "unknown-preset": "Choose one of the listed example challenges.",
+    "bad-reward": "The reward must be at least 1 coin.",
+    "challenge-needs-criteria": "Write what counts as completed — a challenge without criteria cannot be judged honestly.",
+    "unknown-challenge": "That challenge no longer exists.",
+    "challenge-not-available": "That challenge has already been started.",
+    "challenge-not-started": "Start the challenge before submitting it.",
+    "challenge-already-submitted": "That challenge is already submitted — it cannot be submitted twice.",
+    "challenge-needs-evidence": "Add your evidence note first: what you completed and how you checked it.",
+    "challenge-evidence-too-short": "That evidence note is too short to show what you actually completed.",
+    "challenge-not-submitted": "Submit the challenge before approving or rejecting it.",
+    "challenge-already-approved": "That challenge is already approved and paid — it can never pay twice.",
+    "challenge-already-rewarded": "That achievement has already been rewarded."
 };
 const ecoWhy = r => (r && ECO_WHY[r.why]) || ("Refused: " + ((r && r.why) || "unknown reason"));
+/* ==========================================================================
+   AALIM BANK — interface. Lives inside the existing Bank tab, beside Savings.
+   It renders only from ECO.bankView(), keeps no balance of its own, and never
+   writes purchasedTime, limitDaily or the activity catalogue. Every loan,
+   repayment and challenge reward is created only after an explicit confirm
+   that shows the user exactly what they are agreeing to.
+   ========================================================================== */
+let bankPendingShortfall = null;   /* set only by a REFUSED purchase; never persisted */
+let bankChPick = { subject: "", chapter: "" };   /* remembered so a re-render never silently resets the form */
+
+const BANK_CH_LABEL = { "available": "Available", "in-progress": "In Progress", "submitted": "Submitted", "approved": "Approved", "rejected": "Rejected" };
+const BANK_DIFF_LABEL = { easy: "Easy", medium: "Medium", hard: "Hard" };
+const BANK_MASTERED_MODES = { "self-assessment": "self-assessment", "quiz": "quiz", "status": "tracker status" };
+
+/* The service worker serves index.html network-first but econ.js cache-first, so
+   for one load an installed app can pair this newer UI with an older engine.
+   Every bank entry point therefore checks the engine can actually do the job and
+   degrades quietly and honestly instead of throwing. */
+function bankReady() {
+    return !!(window.ECO && typeof ECO.bankView === "function" && typeof ECO.takeLoan === "function" &&
+        typeof ECO.repayLoan === "function" && typeof ECO.addChallenge === "function");
+}
+function bankAct(id) { return (state.economy.activityCatalog || []).find(a => a.id === id) || null; }
+function bankMastered() {
+    const out = [];
+    Object.keys(syllabus).forEach(sj => (syllabus[sj] || []).forEach(c => {
+        if (state.progress[sj + "|" + c] === "Mastered") out.push(sj + " · " + c);
+    }));
+    return out;
+}
+function bankSubjects() {
+    return Object.keys(syllabus).concat(["Chemistry", "Physics", "Biology", "Mathematics", "Economics"]).filter((x, i, arr) => arr.indexOf(x) === i);
+}
+
+/* ---------------------------------------------------------- the dashboard */
+function renderBank() {
+    const box = $("ecoBank");
+    if (!box) return;
+    if (!bankReady()) {
+        box.innerHTML = '<div class="empty">Aalim Bank is waiting for the updated economy engine. Close the app once and reopen it — your coins, loans and challenges are all stored safely and nothing is lost.</div>';
+        return;
+    }
+    const e = state.economy, v = ECO.bankView(e), st = v.settings, s = v.stats;
+    const acts = e.activityCatalog.filter(a => !ECO.isEssential(a));
+    const mastered = bankMastered();
+    const subj = bankSubjects();
+
+    /* ---- summary: every figure is derived from the ledger by bankView ---- */
+    let html = `<div class="statline">
+<div class="stat"><strong>${s.totalOutstanding}</strong><span class="muted">coins outstanding</span></div>
+<div class="stat"><strong>${s.availableCredit}</strong><span class="muted">available to borrow</span></div>
+<div class="stat"><strong>${s.totalBorrowed}</strong><span class="muted">total borrowed</span></div>
+<div class="stat"><strong>${s.totalRepaid}</strong><span class="muted">total repaid</span></div>
+<div class="stat"><strong>${s.activeLoans}</strong><span class="muted">active loans</span></div>
+</div>
+<p class="muted small">Wallet: <b>${v.walletBalance}</b> coins. Overall borrowing limit <b>${st.maxOutstanding}</b> coins; one intentional loan is capped at <b>${st.maxIntentionalPerLoan}</b> coins. Zero interest, no compounding, no hidden charges, no late fees and no due dates — repay whenever you like, in part or in full. Nothing is ever deducted from your earnings automatically, and a loan never adds minutes to any activity's daily limit.</p>`;
+
+    /* ---- borrow: intentional ------------------------------------------- */
+    const intMax = Math.max(0, Math.min(st.maxIntentionalPerLoan, s.availableCredit));
+    html += `<div class="bankBox"><strong class="bankH">💰 Borrow spending money (intentional)</strong>
+<p class="muted small">For a small, deliberate amount of extra spending money. You set the amount, you confirm it, and it is recorded as an Intentional loan — kept separate from accidental overuse.</p>
+<div class="formgrid" style="grid-template-columns:1fr 1fr"><div><label class="muted small">coins (1–${st.maxIntentionalPerLoan})</label><input id="bankIntAmt" type="number" min="1" max="${st.maxIntentionalPerLoan}" step="1" value="${intMax > 0 ? intMax : 1}"></div>
+<div><label class="muted small">what is it for?</label><input id="bankIntPurpose" type="text" maxlength="120" placeholder="e.g. project materials"></div></div>
+<div class="row" style="justify-content:flex-start;gap:8px;margin-top:8px;flex-wrap:wrap"><button type="button" class="action" id="bankIntBtn">Borrow</button><span class="muted small">${st.allowIntentional ? "You will be asked to confirm before anything is created." : "Intentional borrowing is switched off below."}</span></div></div>`;
+
+    /* ---- borrow: accidental overuse (manual entry, never inferred) ------ */
+    html += `<div class="bankBox"><strong class="bankH">⏰ Record time you accidentally went over</strong>
+<p class="muted small">Nothing here is guessed or detected — you enter what actually happened. This records the excess and its cost at that activity's own configured price. It never increases the daily limit, and it never unlocks extra time: the marketplace still refuses any purchase above your limit.</p>
+<div class="formgrid" style="grid-template-columns:1.4fr 1fr 1fr"><div><label class="muted small">activity</label><select id="bankOuAct">${acts.map(a => `<option value="${esc(a.id)}">${esc(a.name)} — ${a.price15}🪙/15min</option>`).join("")}</select></div>
+<div><label class="muted small">daily limit you set (min)</label><input id="bankOuLimit" type="number" min="0" step="5" value=""></div>
+<div><label class="muted small">actual usage (min)</label><input id="bankOuActual" type="number" min="0" step="5" value=""></div></div>
+<div id="bankOuPreview" class="bankPrev muted small">Choose an activity and enter the minutes you actually used.</div>
+<div class="row" style="justify-content:flex-start;gap:8px;margin-top:8px;flex-wrap:wrap"><button type="button" class="action" id="bankOuBtn">Review &amp; record</button><span class="muted small">${st.allowOveruse ? "The confirmation lists activity, limit, usage, excess and cost." : "Accidental-overuse borrowing is switched off below."}</span></div></div>`;
+
+    /* ---- repay ---------------------------------------------------------- */
+    html += `<div class="bankBox"><strong class="bankH">↩️ Repay</strong>`;
+    if (!v.open.length) {
+        html += `<div class="empty">Nothing outstanding — you have no open loans.</div>`;
+    } else {
+        html += v.open.map(l => `<div class="bankRow"><div><b>${l.amount}🪙 borrowed</b> · <span class="pill">${esc(l.typeLabel)}</span><div class="muted small">${esc(l.date)} · ${esc(l.purpose || l.activityName || "Aalim Bank")} · outstanding <b>${l.outstanding}🪙</b> of ${l.amount}🪙</div></div>
+<div class="row" style="justify-content:flex-end;gap:6px;flex-wrap:wrap"><input type="number" min="1" max="${l.outstanding}" step="1" value="${Math.min(l.outstanding, Math.max(0, v.walletBalance))}" style="width:90px" data-bank-repay-amt="${esc(l.id)}"><button type="button" class="action secondary" data-bank-repay="${esc(l.id)}">Repay part</button><button type="button" class="action" data-bank-repay-full="${esc(l.id)}">Repay ${l.outstanding}🪙 in full</button></div></div>`).join("");
+        html += `<p class="bankNote muted">Repayments come out of coins you already have — never out of future earnings, and never automatically. Partial and full repayments are both allowed, and the outstanding balance is shown after every one.</p>`;
+    }
+    html += `</div>`;
+
+    /* ---- loan history ---------------------------------------------------- */
+    html += `<div class="bankBox"><strong class="bankH">📜 Loan history</strong>`;
+    html += v.loans.length ? `<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>ID</th><th>Date</th><th style="text-align:right">Amount</th><th>Purpose</th><th>Type</th><th style="text-align:right">Repaid</th><th style="text-align:right">Remaining</th><th>Status</th></tr></thead><tbody>${v.loans.map(l => `<tr><td class="muted small">${esc(l.id)}</td><td>${esc(l.date)}</td><td style="text-align:right"><b>${l.amount}🪙</b></td><td>${esc(l.purpose || l.activityName || "—")}${l.type === "overuse" ? `<div class="muted small">limit ${l.limitDaily} min · used ${l.actualMins} min · excess ${l.excessMins} min</div>` : ""}</td><td><span class="pill">${esc(l.typeLabel)}</span></td><td style="text-align:right">${l.repaid}🪙</td><td style="text-align:right">${l.outstanding}🪙</td><td>${l.status === "cleared" ? "✅ Cleared" : "🔵 Open"}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">No loans yet.</div>`;
+    html += `</div>`;
+
+    /* ---- repayment history ---------------------------------------------- */
+    html += `<div class="bankBox"><strong class="bankH">🧾 Repayment history</strong>`;
+    html += v.repayments.length ? `<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Date</th><th>Loan</th><th>Type</th><th style="text-align:right">Repaid</th><th style="text-align:right">Outstanding after</th></tr></thead><tbody>${v.repayments.map(r => `<tr><td>${esc(r.date || "")}</td><td class="muted small">${esc(r.loanId)}</td><td>${esc(r.loanType || "—")}</td><td style="text-align:right"><b>−${r.amount}🪙</b></td><td style="text-align:right">${r.outstandingAfter}🪙</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">No repayments yet.</div>`;
+    html += `</div>`;
+
+    /* ---- academic challenges -------------------------------------------- */
+    html += `<div class="bankBox"><strong class="bankH">🎓 Academic challenges — repay with achievement, not hours</strong>
+<p class="muted small">A challenge pays for something you <b>completed and can show</b>, never for time spent. Starting one pays nothing; submitting one pays nothing; only approving it releases the reward, and each challenge can only ever pay once. Your evidence is a self-assessment note — this app cannot verify mastery for you, so be honest with yourself.</p>
+<div class="formgrid" style="grid-template-columns:1fr 1fr 1fr"><div><label class="muted small">subject</label><select id="bankChSubject"><option value="">— choose —</option>${subj.map(x => `<option value="${esc(x)}"${x === bankChPick.subject ? " selected" : ""}>${esc(x)}</option>`).join("")}</select></div>
+<div><label class="muted small">chapter</label><select id="bankChChapter"><option value="">— choose a subject first —</option></select></div>
+<div><label class="muted small">reward (coins)</label><input id="bankChReward" type="number" min="1" step="1" value="${st.challengeRewardDefault}"></div></div>
+<p class="muted small" style="margin:8px 0 4px"><b>Example challenges</b> — pick one, then add the subject/chapter above if you like:</p>
+<div class="row" style="justify-content:flex-start;gap:6px;flex-wrap:wrap">${ECO.challengePresets().map(p => `<button type="button" class="action secondary" data-bank-preset="${p.presetIndex}" title="${esc(p.criteria)}">${esc(p.title)}</button>`).join("")}</div>
+${mastered.length ? `<p class="bankNote muted">Already mastered (usable for the revision challenge): ${esc(mastered.slice(0, 8).join("; "))}${mastered.length > 8 ? " …" : ""}</p>` : ""}
+<div class="formgrid" style="grid-template-columns:1.4fr 1fr;margin-top:10px"><div><label class="muted small">your own challenge — title</label><input id="bankChTitle" type="text" maxlength="140" placeholder="e.g. Trigonometry — all NCERT exercises + a fresh test"></div>
+<div><label class="muted small">difficulty</label><select id="bankChDiff">${ECO.DIFFICULTIES.map(d => `<option value="${d}"${d === "medium" ? " selected" : ""}>${BANK_DIFF_LABEL[d]}</option>`).join("")}</select></div></div>
+<div style="margin-top:6px"><label class="muted small">completion criteria — what counts as done</label><input id="bankChCriteria" type="text" maxlength="300" placeholder="e.g. every exercise solved unaided and 80%+ on a fresh assessment"></div>
+<div class="row" style="justify-content:flex-start;gap:8px;margin-top:8px;flex-wrap:wrap"><button type="button" class="action" id="bankChAddBtn">+ Add my challenge</button></div></div>`;
+
+    html += `<div class="bankBox"><strong class="bankH">🗂 Your challenges</strong>`;
+    html += v.challenges.length ? v.challenges.map(c => `<div class="bankCh">
+<div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap"><div><b>${esc(c.title)}</b> <span class="pill">${esc(BANK_CH_LABEL[c.status] || c.status)}</span>${c.subject ? ` <span class="pill">${esc(c.subject)}${c.chapter ? " · " + esc(c.chapter) : ""}</span>` : ""} <span class="pill">${esc(BANK_DIFF_LABEL[c.difficulty] || c.difficulty)}</span>${c.custom ? ` <span class="pill">custom</span>` : ""}</div>
+<div><b>+${c.reward}🪙</b> <span class="muted small">on approval</span></div></div>
+${c.criteria ? `<div class="muted small" style="margin-top:4px">Completion: ${esc(c.criteria)}</div>` : ""}
+<div class="muted small">Mastery check: ${esc(BANK_MASTERED_MODES[c.masteryMode] || c.masteryMode)}${c.completedAt ? " · approved " + new Date(c.completedAt).toLocaleString() : c.submittedAt ? " · submitted " + new Date(c.submittedAt).toLocaleString() : c.startedAt ? " · started " + new Date(c.startedAt).toLocaleString() : ""}</div>
+${c.evidence ? `<div class="muted small" style="margin-top:4px">Evidence: ${esc(c.evidence)}</div>` : ""}
+${c.rejectReason ? `<div class="muted small" style="margin-top:4px">Rejected because: ${esc(c.rejectReason)}</div>` : ""}
+${c.status === "in-progress" || c.status === "submitted" ? `<div style="margin-top:6px"><label class="muted small">evidence note — what you completed and how you checked it</label><textarea data-bank-ev="${esc(c.id)}" rows="2" maxlength="800" placeholder="e.g. Finished all of Chapter 3 and scored 18/20 on a fresh mastery check I wrote myself.">${esc(c.evidence || "")}</textarea></div>` : ""}
+<div class="row" style="justify-content:flex-start;gap:6px;margin-top:6px;flex-wrap:wrap">
+${c.status === "available" ? `<button type="button" class="action secondary" data-bank-ch-start="${esc(c.id)}">Start</button>` : ""}
+${c.status === "in-progress" ? `<button type="button" class="action" data-bank-ch-submit="${esc(c.id)}">Submit with evidence</button>` : ""}
+${c.status === "submitted" ? `<button type="button" class="action" data-bank-ch-approve="${esc(c.id)}">Approve &amp; release ${c.reward}🪙</button><button type="button" class="action secondary" data-bank-ch-reject="${esc(c.id)}">Reject</button>` : ""}
+${c.status === "rejected" ? `<button type="button" class="action secondary" data-bank-ch-reopen="${esc(c.id)}">Try again</button>` : ""}
+${c.status !== "approved" ? `<button type="button" class="action secondary" data-bank-ch-del="${esc(c.id)}">Delete</button>` : `<span class="muted small">✅ paid once — this record is kept</span>`}
+</div></div>`).join("") : `<div class="empty">No challenges yet — add one of the examples above.</div>`;
+    html += `</div>`;
+
+    /* ---- bank settings --------------------------------------------------- */
+    html += `<div class="bankBox"><strong class="bankH">⚙ Aalim Bank settings</strong>
+<div class="formgrid" style="grid-template-columns:1fr 1fr 1fr"><div><label class="muted small">max coins per intentional loan</label><input type="number" min="1" step="1" data-bank-set="maxIntentionalPerLoan" value="${st.maxIntentionalPerLoan}"></div>
+<div><label class="muted small">overall outstanding limit</label><input type="number" min="0" step="5" data-bank-set="maxOutstanding" value="${st.maxOutstanding}"></div>
+<div><label class="muted small">default challenge reward</label><input type="number" min="1" step="1" data-bank-set="challengeRewardDefault" value="${st.challengeRewardDefault}"></div></div>
+<div class="formgrid" style="grid-template-columns:1fr 1fr 1fr;margin-top:8px">
+<label class="muted small"><input type="checkbox" data-bank-flag="allowShortfall"${st.allowShortfall ? " checked" : ""}> offer shortfall loans at checkout</label>
+<label class="muted small"><input type="checkbox" data-bank-flag="allowIntentional"${st.allowIntentional ? " checked" : ""}> allow intentional loans</label>
+<label class="muted small"><input type="checkbox" data-bank-flag="allowOveruse"${st.allowOveruse ? " checked" : ""}> allow accidental-overuse loans</label></div>
+<p class="bankNote muted">These limits control borrowing only. Study wages, the daily wage cap, bonuses, marketplace prices and activity limits are untouched by Aalim Bank.</p></div>`;
+
+    box.innerHTML = html;
+    bankWire(e, v);
+}
+
+/* ------------------------------------------------------------- wiring ---- */
+function bankWire(e, v) {
+    const box = $("ecoBank");
+    if (!box) return;
+    const st = v.settings, s = v.stats;
+    const done = () => { if (!save()) return; renderEconomy(); };
+
+    /* intentional loan */
+    const intBtn = $("bankIntBtn");
+    if (intBtn) intBtn.addEventListener("click", () => {
+        if (!st.allowIntentional) { alert("Intentional borrowing is switched off in your Aalim Bank settings below."); return; }
+        const amt = Math.floor(Number($("bankIntAmt").value));
+        const purpose = $("bankIntPurpose").value.trim();
+        if (!(amt > 0)) { alert("Enter how many coins you want to borrow (1 or more)."); return; }
+        if (amt > st.maxIntentionalPerLoan) { alert("That is more than your per-loan limit of " + st.maxIntentionalPerLoan + " coins."); return; }
+        if (amt > s.availableCredit) { alert("Only " + s.availableCredit + " coins of your " + st.maxOutstanding + "-coin limit are still available. Repay part of what is outstanding first."); return; }
+        if (!confirm(`Borrow ${amt}🪙 from Aalim Bank?\n\nType: Intentional loan\nPurpose: ${purpose || "(not given)"}\nInterest: none · Fees: none · Due date: none\nOutstanding after this loan: ${s.totalOutstanding + amt}🪙 of your ${st.maxOutstanding}🪙 limit\n\nNothing is deducted automatically — you repay when you choose, in part or in full.\nThis does not add time to any activity's daily limit.`)) return;
+        const r = ECO.takeLoan(e, { type: "intentional", amount: amt, purpose: purpose, confirmed: true });
+        if (!r.ok) { alert(ecoWhy(r)); renderEconomy(); return; }
+        done();
+    });
+
+    /* accidental overuse — manual entry with a live preview */
+    const ouAct = $("bankOuAct"), ouLimit = $("bankOuLimit"), ouActual = $("bankOuActual"), ouPrev = $("bankOuPreview");
+    const ouPreview = () => {
+        if (!ouAct || !ouPrev) return;
+        const a = bankAct(ouAct.value);
+        if (!a) { ouPrev.textContent = "Choose an activity."; return; }
+        const limit = Math.max(0, Math.round(Number(ouLimit.value) || 0));
+        const actual = Math.max(0, Math.round(Number(ouActual.value) || 0));
+        const excess = Math.max(0, actual - limit);
+        if (!actual) { ouPrev.textContent = `${a.name}: enter the minutes you actually used.`; return; }
+        if (excess <= 0) { ouPrev.innerHTML = `<b>${esc(a.name)}</b> — ${actual} min is inside your ${limit} min limit, so there is no excess. Nothing to record and nothing to borrow.`; return; }
+        const cost = ECO.overuseCost(a, excess);
+        ouPrev.innerHTML = `<b>${esc(a.name)}</b> — limit ${limit} min · used ${actual} min · <b>excess ${excess} min</b> · cost at ${a.price15}🪙 per 15 min = <b>${cost}🪙</b> (rounded up to whole coins). Your daily limit stays ${limit} min.`;
+    };
+    if (ouAct) {
+        const fillLimit = () => { const a = bankAct(ouAct.value); ouLimit.value = a && a.limitDaily ? a.limitDaily : ""; ouPreview(); };
+        ouAct.addEventListener("change", fillLimit);
+        ouLimit.addEventListener("input", ouPreview);
+        ouActual.addEventListener("input", ouPreview);
+        fillLimit();
+    }
+    const ouBtn = $("bankOuBtn");
+    if (ouBtn) ouBtn.addEventListener("click", () => {
+        if (!st.allowOveruse) { alert("Accidental-overuse borrowing is switched off in your Aalim Bank settings below."); return; }
+        const a = bankAct(ouAct.value);
+        if (!a) { alert("Choose an activity."); return; }
+        const limit = Math.max(0, Math.round(Number(ouLimit.value) || 0));
+        const actual = Math.max(0, Math.round(Number(ouActual.value) || 0));
+        const excess = Math.max(0, actual - limit);
+        if (!(actual > 0)) { alert("Enter the minutes you actually used (1 or more)."); return; }
+        if (excess <= 0) { alert("That usage is inside your daily limit, so there is nothing to record. Aalim Bank never charges you for time you were allowed to use."); return; }
+        const cost = ECO.overuseCost(a, excess);
+        if (cost > s.availableCredit) { alert(`That excess costs ${cost}🪙 but only ${s.availableCredit}🪙 of your ${st.maxOutstanding}🪙 limit is still available. Repay part of what is outstanding first.`); return; }
+        if (!confirm(`Record an accidental-overuse loan?\n\nActivity: ${a.name}\nDaily limit you set: ${limit} min\nActual usage: ${actual} min\nExcess duration: ${excess} min\nLoan amount: ${cost}🪙 (costed at ${a.price15}🪙 per 15 min, rounded up)\n\nYour daily limit stays ${limit} min — this does not buy extra time and does not change any activity setting.\nZero interest, no fees, no due date. You repay when you choose.`)) return;
+        const r = ECO.takeLoan(e, {
+            type: "overuse", activityId: a.id, limitDaily: limit, actualMins: actual,
+            purpose: `Accidental overuse · ${a.name} · ${excess} min over the ${limit} min limit`, confirmed: true
+        });
+        if (!r.ok) { alert(ecoWhy(r)); renderEconomy(); return; }
+        done();
+    });
+
+    /* repayments */
+    box.querySelectorAll("[data-bank-repay]").forEach(b => b.addEventListener("click", () => {
+        const lid = b.dataset.bankRepay;
+        const inp = box.querySelector(`[data-bank-repay-amt="${lid}"]`);
+        const amt = Math.floor(Number(inp ? inp.value : 0));
+        bankRepay(lid, amt, false);
+    }));
+    box.querySelectorAll("[data-bank-repay-full]").forEach(b => b.addEventListener("click", () => {
+        bankRepay(b.dataset.bankRepayFull, 0, true);
+    }));
+    function bankRepay(lid, amt, full) {
+        const loan = v.loans.find(l => l.id === lid);
+        if (!loan) { alert("That loan no longer exists."); return; }
+        const want = full ? loan.outstanding : amt;
+        if (!(want > 0)) { alert("Enter how many coins to repay (1 or more)."); return; }
+        if (want > loan.outstanding) { alert(`Only ${loan.outstanding}🪙 is still outstanding on that loan.`); return; }
+        if (want > v.walletBalance) { alert(`You have ${v.walletBalance}🪙 in your wallet — that is not enough for a ${want}🪙 repayment. Nothing was deducted.`); return; }
+        const after = loan.outstanding - want;
+        if (!confirm(`Repay ${want}🪙 toward this loan?\n\nLoan: ${loan.id}\nType: ${loan.typeLabel}\nOutstanding now: ${loan.outstanding}🪙\nOutstanding after this repayment: ${after}🪙${after === 0 ? " — the loan is cleared" : ""}\nWallet after: ${v.walletBalance - want}🪙\n\nTaken from the coins you already have. Nothing is ever deducted from your future earnings, and this repayment can never be taken twice.`)) return;
+        const r = ECO.repayLoan(e, lid, want, { confirmed: true, full: !!full });
+        if (!r.ok) { alert(ecoWhy(r)); renderEconomy(); return; }
+        alert(`Repaid ${r.amount}🪙. Outstanding on this loan: ${r.outstanding}🪙.${r.cleared ? " The loan is cleared." : ""} Wallet: ${r.walletBalance}🪙.`);
+        done();
+    }
+
+    /* challenges: subject → chapter cascade */
+    const chSubj = $("bankChSubject"), chChap = $("bankChChapter");
+    const fillChapters = () => {
+        const list = syllabus[chSubj.value] || [];
+        if (list.indexOf(bankChPick.chapter) < 0) bankChPick.chapter = "";
+        chChap.innerHTML = `<option value="">${list.length ? "— choose a chapter —" : "— no chapters listed for this subject —"}</option>` +
+            list.map(c => `<option value="${esc(c)}"${c === bankChPick.chapter ? " selected" : ""}>${esc(c)}</option>`).join("");
+    };
+    if (chSubj && chChap) {
+        chSubj.addEventListener("change", () => { bankChPick.subject = chSubj.value; bankChPick.chapter = ""; fillChapters(); });
+        chChap.addEventListener("change", () => { bankChPick.chapter = chChap.value; });
+        fillChapters();
+    }
+
+    box.querySelectorAll("[data-bank-preset]").forEach(b => b.addEventListener("click", () => {
+        const i = Number(b.dataset.bankPreset);
+        const p = ECO.challengePresets()[i];
+        if (!p) return;
+        const subject = chSubj ? chSubj.value : "";
+        const chapter = chChap ? chChap.value : "";
+        const reward = Math.floor(Number($("bankChReward") ? $("bankChReward").value : 0)) || st.challengeRewardDefault;
+        const title = (subject || chapter) ? `${p.title}${chapter ? " — " + chapter : ""}${subject ? " (" + subject + ")" : ""}` : p.title;
+        if (!confirm(`Add this challenge?\n\n"${title}"\nCompletion: ${p.criteria}\nDifficulty: ${BANK_DIFF_LABEL[p.difficulty] || p.difficulty}\nReward on approval: ${reward}🪙\n\nIt pays only when you approve it as completed — starting it or spending time on it pays nothing, and it can only ever pay once.`)) return;
+        const r = ECO.addChallenge(e, { presetIndex: i, title: title, subject: subject, chapter: chapter, reward: reward });
+        if (!r.ok) { alert(ecoWhy(r)); return; }
+        done();
+    }));
+
+    const chAdd = $("bankChAddBtn");
+    if (chAdd) chAdd.addEventListener("click", () => {
+        const title = $("bankChTitle").value.trim();
+        if (!title) { alert("Give your challenge a title first."); return; }
+        const reward = Math.floor(Number($("bankChReward").value));
+        if (!(reward > 0)) { alert("The reward must be at least 1 coin."); return; }
+        const subject = chSubj ? chSubj.value : "", chapter = chChap ? chChap.value : "";
+        const criteria = $("bankChCriteria").value.trim();
+        if (!criteria) { alert("Write what counts as completed first — otherwise there is no honest way to judge the challenge later."); return; }
+        if (!confirm(`Add your own challenge?\n\n"${title}"\n${subject ? "Subject: " + subject + (chapter ? " · " + chapter : "") + "\n" : ""}Completion: ${criteria || "(not written — add criteria so you can judge it honestly)"}\nDifficulty: ${BANK_DIFF_LABEL[$("bankChDiff").value] || $("bankChDiff").value}\nReward on approval: ${reward}🪙\n\nIt pays only when you approve it as completed, and only once.`)) return;
+        const r = ECO.addChallenge(e, { title: title, subject: subject, chapter: chapter, difficulty: $("bankChDiff").value, criteria: criteria, reward: reward });
+        if (!r.ok) { alert(ecoWhy(r)); return; }
+        done();
+    });
+
+    const evOf = id => { const t = box.querySelector(`[data-bank-ev="${id}"]`); return t ? t.value : ""; };
+    box.querySelectorAll("[data-bank-ch-start]").forEach(b => b.addEventListener("click", () => {
+        const r = ECO.startChallenge(e, b.dataset.bankChStart);
+        if (!r.ok) { alert(ecoWhy(r)); return; }
+        done();
+    }));
+    box.querySelectorAll("[data-bank-ch-submit]").forEach(b => b.addEventListener("click", () => {
+        const id = b.dataset.bankChSubmit, c = v.challenges.find(x => x.id === id);
+        const ev = evOf(id).trim();
+        if (!ev) { alert("Add your evidence note first: what you completed and how you checked it. Starting or spending time never marks a challenge as mastered."); return; }
+        if (!confirm(`Submit this challenge for approval?\n\n"${c ? c.title : id}"\nEvidence: ${ev}\n\nSubmitting pays nothing. The ${c ? c.reward : ""}🪙 reward is released only when you approve it, and only once.`)) return;
+        const r = ECO.submitChallenge(e, id, ev);
+        if (!r.ok) { alert(ecoWhy(r)); renderEconomy(); return; }
+        done();
+    }));
+    box.querySelectorAll("[data-bank-ch-approve]").forEach(b => b.addEventListener("click", () => {
+        const id = b.dataset.bankChApprove, c = v.challenges.find(x => x.id === id);
+        if (!c) return;
+        if (!confirm(`Approve "${c.title}" and release ${c.reward}🪙?\n\nEvidence recorded: ${c.evidence || "(none)"}\nMastery check: ${BANK_MASTERED_MODES[c.masteryMode] || c.masteryMode} — your own assessment, not a verified result.\n\nThis pays ${c.reward}🪙 into your wallet exactly once. It can never pay twice for the same achievement.`)) return;
+        const r = ECO.approveChallenge(e, id);
+        if (!r.ok) { alert(ecoWhy(r)); renderEconomy(); return; }
+        alert(`Challenge approved. +${r.reward}🪙 released. Wallet: ${r.after}🪙.`);
+        done();
+    }));
+    box.querySelectorAll("[data-bank-ch-reject]").forEach(b => b.addEventListener("click", () => {
+        const id = b.dataset.bankChReject;
+        const reason = prompt("Why is this not approved yet? (Nothing is deducted — you can attempt it again.)", "The evidence does not show the chapter is mastered yet.");
+        if (reason === null) return;
+        const r = ECO.rejectChallenge(e, id, reason);
+        if (!r.ok) { alert(ecoWhy(r)); renderEconomy(); return; }
+        done();
+    }));
+    box.querySelectorAll("[data-bank-ch-reopen]").forEach(b => b.addEventListener("click", () => {
+        const r = ECO.reopenChallenge(e, b.dataset.bankChReopen);
+        if (!r.ok) { alert(ecoWhy(r)); return; }
+        done();
+    }));
+    box.querySelectorAll("[data-bank-ch-del]").forEach(b => b.addEventListener("click", () => {
+        const id = b.dataset.bankChDel, c = v.challenges.find(x => x.id === id);
+        if (!confirm(`Delete the challenge "${c ? c.title : id}"? It has not been paid, so nothing is lost. Approved challenges are kept as a record and cannot be deleted.`)) return;
+        const r = ECO.deleteChallenge(e, id);
+        if (!r.ok) { alert(ecoWhy(r)); renderEconomy(); return; }
+        done();
+    }));
+
+    /* settings */
+    box.querySelectorAll("[data-bank-set]").forEach(inp => inp.addEventListener("change", () => {
+        const patch = {}; patch[inp.dataset.bankSet] = Math.max(0, Math.round(Number(inp.value) || 0));
+        ECO.bankAdjustSettings(e, patch);
+        done();
+    }));
+    box.querySelectorAll("[data-bank-flag]").forEach(inp => inp.addEventListener("change", () => {
+        const patch = {}; patch[inp.dataset.bankFlag] = inp.checked;
+        ECO.bankAdjustSettings(e, patch);
+        done();
+    }));
+}
+
+/* ============================ shortfall at checkout =======================
+   When a purchase is refused ONLY because the wallet is short, the Bank offers
+   to lend exactly the missing coins. The offer is a visible banner the user has
+   to act on — the refusal itself is reported exactly as it always was, and no
+   loan is ever created without a confirm that spells out every figure. */
+function bankNoteShortfall(actId, mins) {
+    const e = state.economy;
+    if (!bankReady() || typeof ECO.shortfallFor !== "function") return;
+    const a = bankAct(actId);
+    if (!a || ECO.isEssential(a)) { bankPendingShortfall = null; return; }
+    if (!ECO.bankSettings(e).allowShortfall) { bankPendingShortfall = null; return; }
+    if (ECO.DURATIONS.indexOf(mins) < 0) { bankPendingShortfall = null; return; }
+    /* requirement: a loan is never a way past a daily limit — if the purchase
+       would exceed the limit, no loan is offered at all. */
+    const afterBuy = ECO.dayUsage(e, actId, today()) + mins;
+    if (!ECO.canExceedLimit(e, actId, afterBuy).ok) { bankPendingShortfall = null; return; }
+    const price = ECO.priceFor(a, mins);
+    const need = ECO.shortfallFor(e, price);
+    bankPendingShortfall = need > 0 ? { actId: actId, mins: mins, price: price, need: need, ts: Date.now() } : null;
+}
+
+function renderShortfall() {
+    const box = $("ecoShortfall");
+    if (!box) return;
+    if (!bankReady()) { box.innerHTML = ""; return; }
+    const p = bankPendingShortfall;
+    if (!p) { box.innerHTML = ""; return; }
+    const e = state.economy, a = bankAct(p.actId);
+    if (!a) { box.innerHTML = ""; bankPendingShortfall = null; return; }
+    const s = ECO.bankStats(e);
+    const blocked = s.availableCredit < p.need;
+    box.innerHTML = `<div class="bankBox bankShortfall"><strong class="bankH">🏦 Short by ${p.need}🪙 for ${p.mins} min of ${esc(a.name)}</strong>
+<p class="muted small">The full price is ${p.price}🪙 and your wallet has ${e.wallet.balance}🪙. Aalim Bank can lend you exactly the ${p.need}🪙 you are missing — zero interest, no fees, no due date. Borrowing does not add minutes to your daily limit: the purchase stays ${p.mins} min, and your ${a.limitDaily ? a.limitDaily + " min" : "unlimited"} limit is unchanged.</p>
+${blocked ? `<p class="muted small"><b>Not available right now:</b> only ${s.availableCredit}🪙 of your ${s.maxOutstanding}🪙 overall limit is free. Repay part of an open loan first.</p>` : ""}
+<div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap">
+<button type="button" class="action" id="bankSfBorrowBuy"${blocked ? " disabled" : ""}>Borrow ${p.need}🪙 and buy ${p.mins} min</button>
+<button type="button" class="action secondary" id="bankSfBorrow"${blocked ? " disabled" : ""}>Just borrow ${p.need}🪙</button>
+<button type="button" class="action secondary" id="bankSfDismiss">Not now</button></div>
+<p class="bankNote muted">You will be asked to confirm before anything is created. Nothing is borrowed silently.</p></div>`;
+
+    const confirmText = extra => `Borrow ${p.need}🪙 from Aalim Bank?\n\nType: Insufficient balance (shortfall)\nPurchase: ${p.mins} min of ${a.name} for ${p.price}🪙\nWallet now: ${e.wallet.balance}🪙 · missing: ${p.need}🪙\nWallet after the loan: ${e.wallet.balance + p.need}🪙\nInterest: none · Fees: none · Due date: none\nOutstanding after: ${s.totalOutstanding + p.need}🪙 of your ${s.maxOutstanding}🪙 limit\n${extra}\nNothing is deducted automatically — you repay when you choose.`;
+
+    const borrow = andBuy => {
+        if (!confirm(confirmText(andBuy ? `Then the ${p.mins}-min purchase is completed straight away.` : "The purchase is not made — you can buy it yourself whenever you like."))) return;
+        const r = ECO.takeLoan(e, {
+            type: "shortfall", amount: p.need, price: p.price, activityId: p.actId,
+            purpose: `Shortfall for ${p.mins} min of ${a.name}`, confirmed: true
+        });
+        if (!r.ok) { alert(ecoWhy(r)); bankPendingShortfall = null; safeRun(renderShortfall); return; }
+        if (!andBuy) { bankPendingShortfall = null; if (!save()) return; renderEconomy(); return; }
+        const b = ECO.buy(e, p.actId, p.mins);
+        if (!b.ok) {
+            /* The purchase could not be completed after all: undo the loan with a
+               recorded full repayment so the user is never left owing for time
+               they did not get. Nothing is hidden — both rows stay in the ledger. */
+            ECO.repayLoan(e, r.loan.id, 0, { full: true, confirmed: true, repaymentId: "void-" + r.loan.id, note: "Loan reversed — purchase could not be completed" });
+            alert("The loan was created but the purchase was refused (" + ecoWhy(b) + "). The loan has been reversed in full, so you owe nothing for it.");
+            bankPendingShortfall = null;
+            if (!save()) return;
+            renderEconomy();
+            return;
+        }
+        bankPendingShortfall = null;
+        if (!save()) return;
+        renderEconomy();
+    };
+    const bb = $("bankSfBorrowBuy"), bo = $("bankSfBorrow"), bd = $("bankSfDismiss");
+    if (bb) bb.addEventListener("click", () => borrow(true));
+    if (bo) bo.addEventListener("click", () => borrow(false));
+    if (bd) bd.addEventListener("click", () => { bankPendingShortfall = null; renderShortfall(); });
+}
+
 function renderMarketplace() {
     const e = state.economy;
     $("ecoMarket").innerHTML = `<div class="grid2">${e.activityCatalog.map(a => `<div class="card" style="margin:0">
@@ -5502,7 +5953,16 @@ function renderMarketplace() {
 <p class="muted small">Productive extracurriculars (reading, engineering, research, drawing) start cheaper than low-priority discretionary time (gaming, browsing) — every price is yours to change.</p>`;
     $("ecoMarket").querySelectorAll("[data-buy]").forEach(btn => btn.addEventListener("click", () => {
         const r = ECO.buy(state.economy, btn.dataset.buy, Number(btn.dataset.mins));
-        if (!r.ok) { alert(ecoWhy(r)); return; }
+        if (!r.ok) {
+            /* A refusal is reported exactly as before. When the only problem is
+               money, the Bank can OFFER a shortfall loan — but it is offered as
+               a visible choice, never created, never confirmed automatically. */
+            if (r.why === "insufficient") bankNoteShortfall(btn.dataset.buy, Number(btn.dataset.mins));
+            alert(ecoWhy(r));
+            safeRun(renderShortfall);
+            return;
+        }
+        bankPendingShortfall = null;
         if (!save()) return;
         renderEconomy();
     }));
@@ -5570,6 +6030,8 @@ function renderEconomy() {
     safeRun(renderEcoEarn);
     safeRun(renderMarketplace);
     safeRun(renderSavings);
+    safeRun(renderBank);
+    safeRun(renderShortfall);
     safeRun(renderEcoAnalytics);
     safeRun(renderWellbeing);
     aiHome();
@@ -5629,8 +6091,8 @@ function renderEcoEarn() {
     });
     const txs = e.transactions.slice().sort((a, b2) => (b2.ts || 0) - (a.ts || 0)).slice(0, 200);
     $("ecoHistory").innerHTML = txs.length ? `<table class="tbl"><thead><tr><th>Date</th><th>Activity</th><th>Type</th><th>Source record</th><th style="text-align:right">Amount</th></tr></thead><tbody>${txs.map(t => {
-        const kind = t.type === "adjust" ? "correction" : (t.source === "study" ? "wage" : t.source ? "bonus · " + esc(t.source) : esc(t.type));
-        const amt = t.type === "spend" || t.type === "save" ? "−" + t.amount : (t.type === "adjust" ? (t.amount >= 0 ? "+" : "") + t.amount : "+" + t.amount);
+        const kind = t.type === "adjust" ? "correction" : t.type === "loan" ? "loan · Aalim Bank" : t.type === "repay" ? "repayment · Aalim Bank" : (t.source === "challenge" ? "challenge reward" : (t.source === "study" ? "wage" : t.source ? "bonus · " + esc(t.source) : esc(t.type)));
+        const amt = t.type === "spend" || t.type === "save" || t.type === "repay" ? "−" + t.amount : (t.type === "adjust" ? (t.amount >= 0 ? "+" : "") + t.amount : "+" + t.amount);
         return `<tr><td>${esc(t.date || "")}</td><td>${esc(t.note || t.type)}</td><td><span class="pill">${kind}</span></td><td class="muted small">${esc(t.ref || "—")}</td><td style="text-align:right"><b>${amt}</b></td></tr>`;
     }).join("")}</tbody></table>` : '<div class="empty">No rewards yet — log study time or complete homework and your first coins appear here.</div>';
 }
