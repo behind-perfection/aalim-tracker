@@ -5,9 +5,11 @@ They load the real files from this repository — nothing is mocked except the D
 
 ```bash
 npm i --no-save jsdom      # once
-node tests/smoke.js        # 43 checks — tracker boot, navigation, forms, animations
+node tests/smoke.js        # tracker boot, navigation, forms, animations
 node tests/lab.js          # 55 checks — Virtual Lab shell + experiment engines
-node tests/lifequest.js    # 165 checks — LIFEQUEST integration (v98+)
+node tests/lifequest.js    # 168 checks — LIFEQUEST integration (v98+)
+node tests/economy.js      # 190 checks — Personal Economy engine + in-app integration
+node tests/aalim-bank.js   # 238 checks — Aalim Bank loans, repayments, challenges, PWA delivery
 ```
 
 Each script exits `0` when every check passes and `1` on the first failing run, and
@@ -39,6 +41,56 @@ the v88 tab-open animations fire and clean themselves up.
 **`lab.js`** — the Virtual Lab hub boots, the experiment registry and views render,
 lab-store persistence survives a reload, and the chemistry/physics/biology engines
 compute the values their UIs display.
+
+**`economy.js`** — the Personal Economy: the ledger is the only source of truth
+(every balance is derived, never stored), rewards are paid once per record,
+essentials are never purchasable, daily limits hold, savings goals work, the
+Absolute Investment tab is exact, and backup/import/merge/offline all survive.
+
+**`aalim-bank.js`** — the loan & repayment system inside the existing Bank tab:
+
+1. an additive `bank` block that a pre-Bank ledger migrates into untouched;
+2. loans and repayments are ordinary ledger rows, so there is still exactly one
+   coin balance and outstanding amounts are derived, never stored;
+3. the 20-coin per-loan cap, the configurable overall cap, and the rule that
+   borrowing can never exceed available credit;
+4. **nothing is ever created silently** — no confirmation, no loan;
+5. shortfall loans cover exactly the missing coins and nothing more;
+6. accidental overuse is entered by hand, costed at that activity's own price
+   and rounded **up** to whole coins, with limit / usage / excess all recorded;
+7. **the hard rule**: no loan ever writes `purchasedTime`, changes a daily limit
+   or unlocks a purchase the marketplace refuses — a rich wallet still cannot
+   buy past the limit, and no loan is offered as a bypass;
+8. essentials are never borrowable, by activity or by purpose;
+9. repayment: partial and full, never more than is owed, never more than the
+   wallet holds, never negative, never twice for the same repayment, and never
+   taken automatically out of earnings;
+10. academic challenges pay for **completed achievement, not hours** — nine
+    examples, mandatory completion criteria, a mandatory evidence note, submit
+    and approve as separate steps, and one reward per achievement forever
+    (keyed to the achievement, so two devices merging cannot both be paid);
+11. merge, hostile payloads, offline operation and a stale-engine fallback;
+12. the real UI end to end: reachable through the visible nav inside the
+    existing Bank tab, no seventh tab, every confirmation spells out its
+    figures, and wages, bonuses, savings and the marketplace all still work;
+13. **PWA delivery** — `sw.js` is actually executed in a sandbox with a stubbed
+    Cache Storage and a stubbed network, simulating a v99 → v100 upgrade: the
+    new cache is precached with the real `index.html` and `econ.js`, the stale
+    cache is deleted on activate, both files are then served as a matched pair
+    online *and* offline, and the loaded page reacts to a newer service worker
+    (banner for a different version, silence for its own).
+
+## Version pins
+
+`APP_VERSION` in `index.html` and `CACHE` in `sw.js` must always carry the same
+version, and both are pinned by tests — bumping one without the other fails:
+
+* `tests/lifequest.js` 12.1 / 12.2 — the exact `vNNN` string in each file;
+* `tests/aalim-bank.js` 14.64 / 15.9 — the cache name and the cross-file match.
+
+So a version bump is always a three-file change: `index.html`, `sw.js` and those
+two pinned expectations in `tests/lifequest.js`. Nothing else in LIFEQUEST is
+touched by a bump, and `15.11` asserts the precache list itself is unchanged.
 
 **`lifequest.js`** — LIFEQUEST is additive and honest:
 
@@ -74,5 +126,22 @@ compute the values their UIs display.
     through the tracker's own `resolveTarget()`; zero-duration markers never add
     minutes to any total; and the only tracker write reachable from the game is
     the host's own `renderHof()` badge stamp, reproduced by tracker-only navigation.
+
+## Known intermittent failures
+
+Two checks in `economy.js` are timing-sensitive under jsdom and fail on roughly
+one run in three; they are **not** regressions and must never be "fixed" by
+weakening the assertion:
+
+* `18.2` REPLACE import of a populated backup restores identical economy
+* `18.5` malformed and foreign payloads are refused with zero changes
+
+Both wait a fixed 120 ms (`waitIO`, `tests/economy.js:1096`) for jsdom's
+asynchronous `FileReader` before asserting, so a slow run races the dialogue.
+Re-run the suite: a green `190/190` is the expected result.
+
+`lifequest.js` checks `9.4`–`9.8` were historically flaky for the same class of
+reason (a forced study scene repainting while frozen timers fire) and currently
+pass; if they ever fail intermittently, re-run before investigating.
 
 Add a check the same way in any suite: `ok("name", condition, optionalDetail)`.

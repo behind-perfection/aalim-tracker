@@ -653,8 +653,8 @@ vc.on("error", (...a) => problems.push("console.error: " + a.join(" ")));
     /* ================= 12. version & service worker ======================= */
     const idx = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
     const swf = fs.readFileSync(path.join(ROOT, "sw.js"), "utf8");
-    ok("12.1 APP_VERSION bumped to v99", /const APP_VERSION = "v99"/.test(idx));
-    ok("12.2 sw.js CACHE matches v99", /const CACHE = "aalim-tracker-v99"/.test(swf));
+    ok("12.1 APP_VERSION bumped to v100", /const APP_VERSION = "v100"/.test(idx));
+    ok("12.2 sw.js CACHE matches v100", /const CACHE = "aalim-tracker-v100"/.test(swf));
     ok("12.3 every LIFEQUEST asset is cached for offline use",
         ["lq-boot.js", "lifequest.css", "lq-store.js", "lq-adapter.js", "lq-mapper.js", "lq-character.js", "lq-world.js", "lq-render.js", "lq-ui.js", "lifequest.js"]
             .every(a => swf.includes('"' + a + '"')));
